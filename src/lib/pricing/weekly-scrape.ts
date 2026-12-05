@@ -13,10 +13,28 @@ import type { NormalizedFlyerItem } from "@/lib/pricing/adapters/flipp";
  */
 
 /**
- * Searches per step. At 2–6 s apart plus the request itself, eight finish in
- * well under a minute, the function limit the Inngest route asks for.
+ * Searches per step. Eight measured 24–37 s locally but timed out at 60 s on
+ * Vercel (2026-12-05), with no per-request limit. Three, each capped at
+ * REQUEST_TIMEOUT_MS, finish in at most 48 s even if every one hangs.
  */
-export const TERMS_PER_STEP = 8;
+export const TERMS_PER_STEP = 3;
+
+/**
+ * Run one fetch step and log how long it took and what failed, so a slow or
+ * blocked retailer shows in Vercel's logs instead of only as a timeout.
+ */
+export async function loggedFetch<R extends { errors: string[] }>(
+  label: string,
+  searches: number,
+  run: () => Promise<R>,
+): Promise<R> {
+  const started = Date.now();
+  const r = await run();
+  const secs = ((Date.now() - started) / 1000).toFixed(1);
+  const failed = r.errors.length ? ` — ${r.errors.join("; ")}` : "";
+  console.log(`[scrape] ${label}: ${searches} searches, ${r.errors.length} failed, ${secs} s${failed}`);
+  return r;
+}
 
 export function batches<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];

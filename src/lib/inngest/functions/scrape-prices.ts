@@ -11,6 +11,7 @@ import { runVoilaCycle } from "@/lib/pricing/run-voila";
 import { prisma } from "@/lib/prisma";
 import {
   TERMS_PER_STEP,
+  loggedFetch,
   batches,
   mergeBatches,
   mostSearchesFailed,
@@ -69,7 +70,9 @@ export const scrapeFlyers = inngest.createFunction(
     for (const [i, terms] of batches(FLIPP_TERMS, TERMS_PER_STEP).entries()) {
       parts.push(
         await step.run(`fetch-${i}`, () =>
-          fetchFlyerItems({ postalCode: ST_JOHNS_POSTAL_CODE, terms, chains }),
+          loggedFetch(`flipp fetch-${i}`, terms.length, () =>
+            fetchFlyerItems({ postalCode: ST_JOHNS_POSTAL_CODE, terms, chains }),
+          ),
         ),
       );
     }
@@ -110,10 +113,12 @@ export const scrapeDominion = inngest.createFunction(
     const parts = [];
     for (const [i, batch] of batches(terms, TERMS_PER_STEP).entries()) {
       parts.push(
-        await step.run(`fetch-${i}`, async () => {
-          const r = await fetchPcExpressProducts({ banner: "dominion", terms: batch, apiKey });
-          return { items: r.products, errors: r.errors };
-        }),
+        await step.run(`fetch-${i}`, () =>
+          loggedFetch(`dominion fetch-${i}`, batch.length, async () => {
+            const r = await fetchPcExpressProducts({ banner: "dominion", terms: batch, apiKey });
+            return { items: r.products, errors: r.errors };
+          }),
+        ),
       );
     }
     const { items, errors } = mergeBatches(parts, (p) => p.code);
@@ -155,10 +160,12 @@ export const scrapeSobeys = inngest.createFunction(
 
     // One dairy search first. An expired session answers 200 for another
     // province, so check the region before making 160 more requests with it.
-    const first = await step.run("region-check", async () => {
-      const r = await fetchVoilaProducts({ terms: ["milk"], sessionCookie });
-      return { items: r.products, errors: r.errors };
-    });
+    const first = await step.run("region-check", () =>
+      loggedFetch("sobeys region-check", 1, async () => {
+        const r = await fetchVoilaProducts({ terms: ["milk"], sessionCookie });
+        return { items: r.products, errors: r.errors };
+      }),
+    );
     if (!looksRegionScoped(first.items)) {
       throw new NonRetriableError(
         "Voilà returned no Newfoundland dairy brands for \"milk\": VOILA_SESSION_COOKIE is no longer scoped to St. John's.",
@@ -169,10 +176,12 @@ export const scrapeSobeys = inngest.createFunction(
     const parts = [first];
     for (const [i, batch] of batches(terms, TERMS_PER_STEP).entries()) {
       parts.push(
-        await step.run(`fetch-${i}`, async () => {
-          const r = await fetchVoilaProducts({ terms: batch, sessionCookie });
-          return { items: r.products, errors: r.errors };
-        }),
+        await step.run(`fetch-${i}`, () =>
+          loggedFetch(`sobeys fetch-${i}`, batch.length, async () => {
+            const r = await fetchVoilaProducts({ terms: batch, sessionCookie });
+            return { items: r.products, errors: r.errors };
+          }),
+        ),
       );
     }
     const { items, errors } = mergeBatches(parts, (p) => p.productId);

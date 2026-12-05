@@ -1,3 +1,4 @@
+import { REQUEST_TIMEOUT_MS } from "@/lib/pricing/adapters/request-timeout";
 import type { PriceObservation } from "@/lib/pricing/types";
 
 /**
@@ -222,6 +223,7 @@ export async function fetchVoilaProducts(
 
     try {
       const res = await doFetch(`${API_BASE}/product-pages/search?${params}`, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         headers: {
           Accept: "application/json",
           Cookie: opts.sessionCookie,

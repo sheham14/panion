@@ -1,3 +1,4 @@
+import { REQUEST_TIMEOUT_MS } from "@/lib/pricing/adapters/request-timeout";
 import type { AdapterResult, PriceObservation } from "@/lib/pricing/types";
 
 /**
@@ -163,6 +164,7 @@ export async function fetchFlyerItems(
 
     try {
       const res = await doFetch(url, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
       });
 

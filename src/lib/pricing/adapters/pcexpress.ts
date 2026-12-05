@@ -1,3 +1,4 @@
+import { REQUEST_TIMEOUT_MS } from "@/lib/pricing/adapters/request-timeout";
 import type { PriceObservation } from "@/lib/pricing/types";
 
 /**
@@ -186,6 +187,7 @@ export async function fetchPcExpressProducts(
     try {
       const res = await doFetch(`${API_BASE}/products/search`, {
         method: "POST",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         headers: {
           // Verified: these two are the only required headers.
           "x-apikey": opts.apiKey,
