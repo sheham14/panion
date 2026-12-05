@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import sgMail from "@sendgrid/mail";
+import { emailConfigured, sendEmail } from "@/lib/email";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { validateBody } from "@/lib/validate";
 import { serverError, tooManyRequests } from "@/lib/api-error";
@@ -46,24 +46,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const apiKey = process.env.SENDGRID_API_KEY;
   const to = process.env.ADMIN_EMAIL;
-  const from = process.env.EMAIL_FROM;
 
-  if (!apiKey || !to || !from) {
-    console.error("[feedback] SendGrid env vars are not configured");
+  if (!to || !emailConfigured()) {
+    console.error("[feedback] email is not configured (RESEND_API_KEY, EMAIL_FROM, ADMIN_EMAIL)");
     return serverError("Feedback is temporarily unavailable");
   }
-
-  sgMail.setApiKey(apiKey);
 
   const name = data.fromName?.trim() || "Anonymous";
   const replyTo = data.fromEmail?.trim() || null;
 
   try {
-    await sgMail.send({
+    await sendEmail({
       to,
-      from,
       // Lets us reply directly without trusting the address as the sender.
       ...(replyTo ? { replyTo } : {}),
       subject: `[Panion] ${data.category} from ${name}`,
@@ -76,7 +71,7 @@ export async function POST(request: NextRequest) {
       ].join("\n"),
     });
   } catch (err) {
-    console.error("[feedback] SendGrid send failed:", err);
+    console.error("[feedback] send failed:", err);
     return serverError("Could not send your feedback. Please try again.");
   }
 

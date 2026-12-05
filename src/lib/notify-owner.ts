@@ -1,4 +1,4 @@
-import sgMail from "@sendgrid/mail";
+import { emailConfigured, sendEmail } from "@/lib/email";
 
 /**
  * Email the owner (ADMIN_EMAIL) about something that needs a person, such as a
@@ -7,16 +7,10 @@ import sgMail from "@sendgrid/mail";
  * mask the failure it reports.
  */
 export async function notifyOwner(subject: string, text: string): Promise<void> {
-  const { SENDGRID_API_KEY, EMAIL_FROM, ADMIN_EMAIL } = process.env;
-  if (!SENDGRID_API_KEY || !EMAIL_FROM || !ADMIN_EMAIL) return;
+  const to = process.env.ADMIN_EMAIL;
+  if (!to || !emailConfigured()) return;
   try {
-    sgMail.setApiKey(SENDGRID_API_KEY);
-    await sgMail.send({
-      to: ADMIN_EMAIL,
-      from: { email: EMAIL_FROM, name: "Panion" },
-      subject,
-      text,
-    });
+    await sendEmail({ to, subject, text });
   } catch (err) {
     console.error("[notifyOwner] failed to send:", err);
   }

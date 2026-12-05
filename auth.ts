@@ -2,8 +2,9 @@ import NextAuth from "next-auth";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import type { Adapter } from "next-auth/adapters";
 import Email from "next-auth/providers/email";
-import sgMail from "@sendgrid/mail";
 import { headers } from "next/headers";
+import { sendEmail } from "@/lib/email";
+import { notifyOwner } from "@/lib/notify-owner";
 import { prisma } from "@/lib/prisma";
 import { clientIp } from "@/lib/client-ip";
 import { accountIsLive, magicLinkThrottled } from "@/lib/auth-guards";
@@ -16,13 +17,9 @@ async function sendVerificationRequest({
   identifier: string;
   url: string;
 }) {
-  if (!process.env.SENDGRID_API_KEY) throw new Error("SENDGRID_API_KEY is not set");
-  if (!process.env.EMAIL_FROM) throw new Error("EMAIL_FROM is not set");
-  sgMail.setApiKey(process.env.SENDGRID_API_KEY);
   try {
-    await sgMail.send({
+    await sendEmail({
     to,
-    from: { email: process.env.EMAIL_FROM!, name: "Panion" },
     subject: "Your Panion sign-in link",
     text: `Sign in to Panion\n\n${url}\n\nThis link expires in 24 hours and can only be used once. If you didn't request this, ignore this email.`,
     html: `
@@ -42,8 +39,7 @@ async function sendVerificationRequest({
     `,
     });
   } catch (err: unknown) {
-    const body = (err as { response?: { body?: unknown } })?.response?.body;
-    console.error("[sendVerificationRequest] SendGrid error:", body ?? err);
+    console.error("[sendVerificationRequest] email error:", err);
     throw err;
   }
 }
@@ -116,15 +112,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async createUser({ user }) {
       // Tell the owner someone joined. The id only, so no one's name or email
       // leaves the database for an inbox (privacy policy, audit Low).
-      if (process.env.SENDGRID_API_KEY && process.env.EMAIL_FROM && process.env.ADMIN_EMAIL) {
-        sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-        sgMail.send({
-          to: process.env.ADMIN_EMAIL,
-          from: { email: process.env.EMAIL_FROM, name: "Panion" },
-          subject: "New Panion signup",
-          text: `A new account was created on Panion.\n\nUser id: ${user.id}\nTime: ${new Date().toUTCString()}`,
-        }).catch((err) => console.error("[createUser] Failed to send admin notification:", err));
-      }
+      // notifyOwner never throws, and is not awaited so signup isn't slowed.
+      void notifyOwner(
+        "New Panion signup",
+        `A new account was created on Panion.\n\nUser id: ${user.id}\nTime: ${new Date().toUTCString()}`,
+      );
 
       // Built-in recipes are not copied to the new account. The recipes pages
       // already show every built-in recipe (userId null) to everyone, so a

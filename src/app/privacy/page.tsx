@@ -63,7 +63,7 @@ export default function PrivacyPage() {
           <h1 className="text-[26px] font-semibold text-[#111] dark:text-[#e0e0e0] mb-1">
             Privacy Policy
           </h1>
-          <p className="text-[13px] text-[#aaa]">Last updated: November 21, 2026</p>
+          <p className="text-[13px] text-[#aaa]">Last updated: December 5, 2026</p>
         </div>
 
         <H2>Who we are</H2>
@@ -182,10 +182,11 @@ export default function PrivacyPage() {
             <Ext href="https://sentry.io/privacy/">sentry.io/privacy</Ext>
           </li>
           <li>
-            <Term>SendGrid (Twilio):</Term> sends sign-in link emails to the
-            address you enter.{" "}
-            <Ext href="https://www.twilio.com/en-us/legal/privacy">
-              twilio.com/legal/privacy
+            <Term>Resend:</Term> sends sign-in link emails to the address
+            you enter, and delivers messages you send through the feedback
+            form (with the name and email you give, if any) to us.{" "}
+            <Ext href="https://resend.com/legal/privacy-policy">
+              resend.com/legal/privacy-policy
             </Ext>
           </li>
           <li>

@@ -14,7 +14,7 @@ export const MAGIC_LINKS_PER_IP = 20;
 
 /**
  * Count one magic-link send and say whether it is over the limit. Every send
- * is a SendGrid email to an address nobody has proven they own, and a new
+ * is an email (src/lib/email.ts) to an address nobody has proven they own, and a new
  * address is a new account with fresh AI quotas.
  *
  * The address is hashed, so the rate-limit table never holds it in the clear.

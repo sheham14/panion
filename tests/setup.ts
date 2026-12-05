@@ -59,12 +59,11 @@ vi.mock("@anthropic-ai/sdk", () => {
   return { default: MockAnthropic };
 });
 
-// Mock SendGrid so signup tests don't send real email
-vi.mock("@sendgrid/mail", () => ({
-  default: {
-    setApiKey: vi.fn(),
-    send: vi.fn(async () => [{ statusCode: 202 }, {}]),
-  },
+// No test sends real email. tests/unit/email.test.ts reaches the real
+// sendEmail through vi.importActual, with fetch stubbed.
+vi.mock("@/lib/email", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/email")>()),
+  sendEmail: vi.fn(async () => {}),
 }));
 
 // Mock next-auth `auth()` — tests inject the session they want via setMockSession()
