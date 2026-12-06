@@ -67,3 +67,16 @@ describe("a fetch step fits the route's 60 s", () => {
     log.mockRestore();
   });
 });
+
+describe("each scrape step is its own request", () => {
+  // Inngest 4 otherwise runs step after step in one request with no time
+  // limit, and Vercel kills the whole job at 60 s (2026-12-05, a 504).
+  it("checkpointing is off for all three scrape jobs", async () => {
+    const { scrapeFlyers, scrapeDominion, scrapeSobeys } = await import(
+      "@/lib/inngest/functions/scrape-prices"
+    );
+    for (const fn of [scrapeFlyers, scrapeDominion, scrapeSobeys]) {
+      expect((fn.opts as { checkpointing?: unknown }).checkpointing).toBe(false);
+    }
+  });
+});

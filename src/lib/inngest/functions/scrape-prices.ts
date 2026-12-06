@@ -37,6 +37,15 @@ import {
  *  - `SCRAPERS_ENABLED=false` skips every job (the kill switch).
  */
 
+/**
+ * Inngest 4 "checkpoints" by default: it runs step after step inside one HTTP
+ * request, with no time limit (`maxRuntime: 0`). A scrape is ~55 steps of
+ * 8-13 s, so the first manual run on the new step sizes (2026-12-05) ran
+ * five fetch steps in one call and Vercel killed it at 60 s (504). Turned
+ * off here, each step is its own request and fits the route's 60 s.
+ */
+export const SCRAPE_CHECKPOINTING = false;
+
 const scrapersDisabled = () => process.env.SCRAPERS_ENABLED === "false";
 
 function reportFailure(job: string, hint: string) {
@@ -56,6 +65,8 @@ export const scrapeFlyers = inngest.createFunction(
     triggers: [{ cron: "0 9 * * 4" }], // Thu 09:00 UTC ≈ 06:30 NDT
     retries: 0,
     concurrency: { limit: 1 },
+    // One step per request: see SCRAPE_CHECKPOINTING.
+    checkpointing: SCRAPE_CHECKPOINTING,
     onFailure: reportFailure("Flipp flyer", "Flipp may have changed its API."),
   },
   async ({ step }) => {
@@ -97,6 +108,8 @@ export const scrapeDominion = inngest.createFunction(
     triggers: [{ cron: "0 10 * * 4" }], // an hour after the flyer job
     retries: 0,
     concurrency: { limit: 1 },
+    // One step per request: see SCRAPE_CHECKPOINTING.
+    checkpointing: SCRAPE_CHECKPOINTING,
     onFailure: reportFailure(
       "Dominion",
       "If every search failed, PC_EXPRESS_API_KEY has probably rotated: read the new x-apikey from newfoundlandgrocerystores.ca (see .env.example) and update it on Vercel.",
@@ -148,6 +161,8 @@ export const scrapeSobeys = inngest.createFunction(
     triggers: [{ cron: "0 11 * * 4" }], // an hour after Dominion
     retries: 0,
     concurrency: { limit: 1 },
+    // One step per request: see SCRAPE_CHECKPOINTING.
+    checkpointing: SCRAPE_CHECKPOINTING,
     onFailure: reportFailure(
       "Sobeys",
       "Most likely VOILA_SESSION_COOKIE has expired. Capture a fresh one (logged out, St. John's store selected; see .env.example) and update it on Vercel.",
