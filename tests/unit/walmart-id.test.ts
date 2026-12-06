@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalStoreSku, walmartIdFromLink } from "@/lib/capture/walmart-id";
+import { canonicalStoreSku, walmartIdFromLink, walmartIdNeighbours } from "@/lib/capture/walmart-id";
 import { normalizeCaptured, parseCapture } from "@/lib/capture/parse-capture";
 
 /**
@@ -78,5 +78,39 @@ describe("a Walmart DOM tile's storeSku is the link id, not itemId", () => {
     const r = parseCapture({ source: "walmart", items: [organic, ad] });
     expect(r.items).toHaveLength(1);
     expect(r.items[0].storeSku).toBe("6000206455526");
+  });
+});
+
+describe("walmartIdNeighbours", () => {
+  it("offers the adjacent ids of a 13-digit 6000 id", () => {
+    // Real pair from the first extension capture (2026-12-06): stored
+    // 6000198179601, page 6000198179602, both Villaggio Thick Slice.
+    expect(walmartIdNeighbours("6000198179602")).toEqual(["6000198179601", "6000198179603"]);
+  });
+
+  it("offers nothing for other id shapes", () => {
+    expect(walmartIdNeighbours("77IQGKSCTGKN")).toEqual([]);
+    expect(walmartIdNeighbours("10220493")).toEqual([]);
+    expect(walmartIdNeighbours(null)).toEqual([]);
+  });
+});
+
+describe("an item read from the page's data", () => {
+  // Trimmed from the same capture: no `link`, `id` is the unstable code.
+  const item = {
+    id: "2ZOGHKH6V7HW",
+    usItemId: "6000198179602",
+    name: "Villaggio® Classico Italian Style Thick Slice White Bread, 675 g",
+    price: 2.98,
+    canonicalUrl:
+      "/en/ip/Villaggio-Classico-Italian-Style-Thick-Slice-White-Bread-675-g/6000198179602?classType=REGULAR&athbdg=L1300",
+  };
+
+  it("takes its id from canonicalUrl", () => {
+    expect(normalizeCaptured(item)?.storeSku).toBe("6000198179602");
+    // Not the unstable `id`, even when usItemId is missing.
+    const { usItemId: _drop, ...noUs } = item;
+    void _drop;
+    expect(normalizeCaptured(noUs)?.storeSku).toBe("6000198179602");
   });
 });

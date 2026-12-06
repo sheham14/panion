@@ -12,6 +12,9 @@ const MILK = "test_safe_milk";
 const CHOC = "test_safe_choc";
 const VAN = "test_safe_vanilla";
 const ORIG = "test_safe_original";
+const BREAD = "test_safe_bread";
+const GV1 = "test_safe_gv_a";
+const GV2 = "test_safe_gv_b";
 
 async function seed() {
   await prisma.store.upsert({
@@ -24,6 +27,9 @@ async function seed() {
     { id: CHOC, name: "Zyx Dairies Chocolate Milk", unitSize: "2 L" },
     { id: VAN, name: "Qwv Unsweetened Vanilla Almond Beverage", unitSize: "1.89 L" },
     { id: ORIG, name: "Qwv Original Unsweetened Almond Beverage", unitSize: "1.89 L" },
+    { id: BREAD, name: "Zyx Classico Thick Sliced Bread", unitSize: "675 g" },
+    { id: GV1, name: "Zyx Bakery Loaf A", unitSize: "600 g" },
+    { id: GV2, name: "Zyx Bakery Loaf B", unitSize: "600 g" },
   ];
   for (const p of products) {
     await prisma.product.upsert({
@@ -39,6 +45,11 @@ async function seed() {
     // One retailer id on two products: a known bad link.
     { productId: VAN, storeSku: "PRD10184875", price: 4.48 },
     { productId: ORIG, storeSku: "PRD10184875", price: 4.48 },
+    // Stored as the lower id of Walmart's adjacent pair.
+    { productId: BREAD, storeSku: "6000198179601", price: 4.14 },
+    // Two products either side of one id: a neighbour is ambiguous.
+    { productId: GV1, storeSku: "6000300000001", price: 3.0 },
+    { productId: GV2, storeSku: "6000300000003", price: 3.0 },
   ];
   await prisma.priceHistory.deleteMany({ where: { storeProduct: { storeId: STORE } } });
   await prisma.storeProduct.deleteMany({ where: { storeId: STORE } });
@@ -100,6 +111,27 @@ describe("resolveAndIngest by retailer id", () => {
   it("an id on two products is not trusted; it falls back to name matching", async () => {
     const r = await run([{ name: "Unrelated Thing 500 g", price: 4.48, storeSku: "10184875" }]);
     expect(r.preview.find((p) => p.via === "store_sku")).toBeUndefined();
+  });
+
+  it("matches the page's id one above the stored id, and re-keys it on write", async () => {
+    const items = [{ name: "Unrelated words", price: 2.98, storeSku: "6000198179602" }];
+    const r = await run(items);
+    expect(r.preview[0]).toMatchObject({ productId: BREAD, via: "store_sku", safeRefresh: true });
+
+    await run(items, { dryRun: false, onlySafeRefreshes: true });
+    const row = await prisma.storeProduct.findUnique({
+      where: { storeId_productId: { storeId: STORE, productId: BREAD } },
+    });
+    expect(row?.storeSku).toBe("6000198179602");
+  });
+
+  it("an exact id beats a neighbour, and two neighbours mean no id match", async () => {
+    // 6000189665889 is CHOC exactly; 6000189665890 does not exist.
+    const exact = await run([{ name: "x", price: 6.1, storeSku: "6000189665889" }]);
+    expect(exact.preview[0]).toMatchObject({ productId: CHOC, via: "store_sku" });
+
+    const between = await run([{ name: "Unrelated words", price: 3.0, storeSku: "6000300000002" }]);
+    expect(between.preview.find((p) => p.via === "store_sku")).toBeUndefined();
   });
 
   it("onlySafeRefreshes writes the safe rows and nothing else", async () => {

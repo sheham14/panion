@@ -8,7 +8,7 @@ import { ingestObservations } from "@/lib/pricing/ingest";
 import type { PriceObservation } from "@/lib/pricing/types";
 import { verifyMatches, type Verdict } from "@/lib/capture/verify-matches";
 import { classifyGroups } from "@/lib/pricing/classify-groups";
-import { canonicalStoreSku } from "@/lib/capture/walmart-id";
+import { canonicalStoreSku, walmartIdNeighbours } from "@/lib/capture/walmart-id";
 
 /**
  * Shared core for manual price entry.
@@ -197,8 +197,15 @@ export async function resolveAndIngest(opts: {
   }
   const skuMatch = (sku: string | null | undefined): string | null => {
     const k = canonicalStoreSku(sku);
-    const set = k ? productsBySku.get(k) : undefined;
-    return set && set.size === 1 ? [...set][0] : null;
+    if (!k) return null;
+    const exact = productsBySku.get(k);
+    if (exact) return exact.size === 1 ? [...exact][0] : null;
+    // Walmart's adjacent id pair (walmart-id.ts): the neighbour counts only
+    // when exactly one is known and it names exactly one product.
+    const near = walmartIdNeighbours(k)
+      .map((n) => productsBySku.get(n))
+      .filter((s): s is Set<string> => Boolean(s));
+    return near.length === 1 && near[0].size === 1 ? [...near[0]][0] : null;
   };
 
   const catalogue: CanonicalProduct[] = (

@@ -35,6 +35,26 @@ export function walmartIdFromLink(link: string | null | undefined): string | nul
 }
 
 /**
+ * Ids that may name the same Walmart product as `id`, besides `id` itself.
+ *
+ * Walmart's 13-digit `6000…` ids come in adjacent pairs. The first
+ * extension captures (2026-12-06, search pages loaded whole, read from the
+ * page's data) showed `canonicalUrl` / `usItemId` one above the stored id for
+ * 49 products. All 49 were the same product by name (Villaggio Thick Slice
+ * stored `6000198179601`, page `6000198179602`), and none was one below.
+ * Only 20 matched exactly. So the stored id is sometimes the lower of the
+ * pair and the page now shows the upper one.
+ *
+ * Callers must prefer an exact match, and use a neighbour only when exactly
+ * one of the two is known.
+ */
+export function walmartIdNeighbours(id: string | null | undefined): string[] {
+  if (!id || !/^6000\d{9}$/.test(id)) return [];
+  const n = Number(id);
+  return [String(n - 1), String(n + 1)];
+}
+
+/**
  * A stored or captured store SKU in comparable form.
  *
  * Older Walmart captures stored the same id behind a `PRD` prefix. Applied on

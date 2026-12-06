@@ -238,8 +238,15 @@ export function normalizeCaptured(raw: unknown): CapturedItem | null {
   const image = pickString(raw, IMAGE_KEYS);
 
   // A Walmart tile's link carries the stable product id; its `itemId`
-  // attribute changes between visits (walmart-id.ts). Prefer the link.
-  const link = typeof raw.link === "string" ? raw.link : null;
+  // attribute changes between visits (walmart-id.ts). Prefer the link. An
+  // item read from the page's data has no `link` but has `canonicalUrl`, the
+  // same path; its `id` key is the unstable code.
+  const link =
+    typeof raw.link === "string"
+      ? raw.link
+      : typeof raw.canonicalUrl === "string"
+        ? raw.canonicalUrl
+        : null;
   const storeSku = walmartIdFromLink(link) ?? pickString(raw, SKU_KEYS);
 
   return {
