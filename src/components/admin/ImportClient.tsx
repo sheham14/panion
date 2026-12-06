@@ -27,8 +27,9 @@ type PendingBatch = {
 type WorklistRow = {
   category: string;
   missing: number;
+  stale: number;
   covered: number;
-  links: { term: string; missing: number; examples: string[]; url: string }[];
+  links: { term: string; missing: number; stale: number; examples: string[]; url: string }[];
 };
 
 type PreviewRow = {
@@ -520,8 +521,8 @@ export default function ImportClient({
           </p>
           <p className="text-[12px] text-[#888] mt-1">
             Searches are built from the products actually missing a price here,
-            not from generic category terms — so each one has something to match
-            against. Other chains&apos; store brands are excluded; they cannot be
+            or priced more than a week ago, not from generic category terms — so
+            each one has something to match against. Other chains&apos; store brands are excluded; they cannot be
             stocked here.
           </p>
           <div className="mt-3 flex flex-col gap-2">
@@ -532,7 +533,8 @@ export default function ImportClient({
               >
                 <summary className="text-[12px] text-[#111] dark:text-[#e0e0e0] cursor-pointer">
                   {row.category.replace(/_/g, " ")} —{" "}
-                  <strong>{row.missing}</strong> missing, {row.covered} covered
+                  <strong>{row.missing}</strong> missing, <strong>{row.stale}</strong>{" "}
+                  out of date, {row.covered} covered
                 </summary>
                 <div className="mt-2 flex flex-col gap-1">
                   {row.links.map((l) => (
@@ -547,7 +549,13 @@ export default function ImportClient({
                         {l.term}
                       </span>
                       <span className="text-[10px] text-[#aaa] truncate flex-1">
-                        {l.missing} missing · e.g. {l.examples.join("; ")}
+                        {[
+                          l.missing ? `${l.missing} missing` : null,
+                          l.stale ? `${l.stale} out of date` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}{" "}
+                        · e.g. {l.examples.join("; ")}
                       </span>
                       <ExternalLink size={10} className="flex-shrink-0 text-[#888]" />
                     </a>

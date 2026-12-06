@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedUser } from "@/lib/auth-utils";
 import { bookmarkletHref } from "@/lib/capture/bookmarklet";
-import { buildWorklist, searchUrlFor } from "@/lib/capture/worklist";
+import { buildWorklist, worklistView } from "@/lib/capture/worklist";
 import { requiredChainFor } from "@/lib/capture/source-store";
 import ImportClient from "@/components/admin/ImportClient";
 
@@ -95,24 +95,7 @@ export default async function AdminImportPage() {
   const firstStore = stores[0];
   const worklist = firstStore ? await buildWorklist(firstStore.id) : null;
 
-  const worklistRows =
-    worklist?.rows.slice(0, 8).map((r) => ({
-      category: r.category,
-      missing: r.missing,
-      covered: r.covered,
-      links: r.groups
-        .map((g) => ({
-          term: g.term,
-          missing: g.missing,
-          examples: g.examples,
-          url: searchUrlFor(worklist.chain, g.term),
-        }))
-        .filter(
-          (l): l is { term: string; missing: number; examples: string[]; url: string } =>
-            l.url !== null,
-        )
-        .slice(0, 16),
-    })) ?? [];
+  const worklistRows = worklist ? worklistView(worklist) : [];
 
   return (
     <ImportClient

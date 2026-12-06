@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { searchTermFor, searchUrlFor, isLoblawOnly } from "@/lib/capture/worklist";
+import {
+  searchTermFor,
+  searchUrlFor,
+  isLoblawOnly,
+  searchQueue,
+  type Worklist,
+} from "@/lib/capture/worklist";
 
 /**
  * The worklist tells a person which searches are worth running. Getting it
@@ -63,5 +69,49 @@ describe("worklist source", () => {
     );
     expect(src).not.toContain("catalogue-terms");
     expect(src).not.toContain("CATALOGUE_TERMS");
+  });
+});
+
+describe("searchQueue", () => {
+  const w: Worklist = {
+    storeId: "s",
+    storeName: "Walmart",
+    chain: "walmart",
+    totalMissing: 4,
+    totalStale: 5,
+    rows: [
+      {
+        category: "dairy",
+        missing: 1,
+        covered: 3,
+        stale: 3,
+        groups: [
+          { term: "cream cheese", missing: 0, stale: 3, examples: ["A", "B"] },
+          { term: "milk", missing: 1, stale: 0, examples: ["C"] },
+        ],
+      },
+      {
+        category: "snacks",
+        missing: 3,
+        covered: 2,
+        stale: 2,
+        groups: [
+          { term: "milk", missing: 1, stale: 1, examples: ["D"] },
+          { term: "crackers", missing: 2, stale: 2, examples: ["E"] },
+        ],
+      },
+    ],
+  };
+
+  it("merges a term found in two categories and orders by missing + stale", () => {
+    const q = searchQueue(w);
+    // crackers 4; cream cheese and milk tie at 3 and fall back to a-z.
+    expect(q.map((l) => l.term)).toEqual(["crackers", "cream cheese", "milk"]);
+    expect(q[2]).toMatchObject({ missing: 2, stale: 1, examples: ["C", "D"] });
+    expect(q[1].url).toBe("https://www.walmart.ca/en/search?q=cream%20cheese");
+  });
+
+  it("is empty for a chain with no search url", () => {
+    expect(searchQueue({ ...w, chain: "costco" })).toEqual([]);
   });
 });

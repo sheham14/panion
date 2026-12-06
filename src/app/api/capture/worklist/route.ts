@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { badRequest, notFound } from "@/lib/api-error";
 import { requireElevatedRole, canWriteStore } from "@/lib/admin/require-role";
-import { buildWorklist, searchUrlFor } from "@/lib/capture/worklist";
+import { buildWorklist, worklistView } from "@/lib/capture/worklist";
 
 /**
  * What is worth capturing next at one store.
@@ -25,27 +25,9 @@ export async function GET(req: NextRequest) {
   const worklist = await buildWorklist(storeId);
   if (!worklist) return notFound("Store not found");
 
-  const rows = worklist.rows.slice(0, 8).map((r) => ({
-    category: r.category,
-    missing: r.missing,
-    covered: r.covered,
-    links: r.groups
-      .map((g) => ({
-        term: g.term,
-        missing: g.missing,
-        examples: g.examples,
-        url: searchUrlFor(worklist.chain, g.term),
-      }))
-      .filter(
-        (l): l is { term: string; missing: number; examples: string[]; url: string } =>
-          l.url !== null,
-      )
-      .slice(0, 16),
-  }));
-
   return NextResponse.json({
     storeName: worklist.storeName,
     chain: worklist.chain,
-    rows,
+    rows: worklistView(worklist),
   });
 }
