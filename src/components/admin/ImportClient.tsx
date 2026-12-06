@@ -143,6 +143,7 @@ export default function ImportClient({
   const [batches, setBatches] = useState<PendingBatch[]>(pendingBatches);
   const [activeBatch, setActiveBatch] = useState<string | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
+  const [keyCopied, setKeyCopied] = useState(false);
   // On by default: a capture that can only price what the catalogue already
   // holds is capped at one chain's assortment.
   const [addNew, setAddNew] = useState(true);
@@ -190,6 +191,7 @@ export default function ImportClient({
         return;
       }
       setFreshToken(body.token);
+      setKeyCopied(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
@@ -423,6 +425,21 @@ export default function ImportClient({
               <strong>Re-drag it to your bookmarks bar now</strong> — the old
               bookmark no longer works, and the key is not shown again.
             </p>
+          )}
+
+          {/* The capture extension takes the same key, pasted into its menu. */}
+          {freshToken && (
+            <button
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(freshToken)
+                  .then(() => setKeyCopied(true))
+                  .catch(() => window.prompt("Copy this key into the extension:", freshToken));
+              }}
+              className="mt-2 px-3 py-1.5 rounded-[8px] border border-[#ebebeb] dark:border-[#2e3538] text-[12px] text-[#111] dark:text-[#e0e0e0]"
+            >
+              {keyCopied ? "Key copied" : "Copy key for the extension"}
+            </button>
           )}
 
           {/*

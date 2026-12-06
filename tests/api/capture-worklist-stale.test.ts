@@ -3,8 +3,11 @@
  * 2026 every Walmart price was from August and the worklist offered nothing.
  */
 import { beforeEach, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { setMockSession } from "../setup";
 import { buildWorklist, STALE_AFTER_DAYS } from "@/lib/capture/worklist";
+import { GET as getWorklist } from "@/../src/app/api/capture/worklist/route";
 
 const STORE = "test_store_worklist_stale";
 const NOW = new Date("2026-12-06T12:00:00Z");
@@ -51,5 +54,41 @@ describe("buildWorklist staleness", () => {
     expect(terms["wlzq missing group"]).toMatchObject({ missing: 1, stale: 0 });
     // A fresh price is not work.
     expect(terms["wlzq fresh group"]).toBeUndefined();
+  });
+});
+
+describe("GET /api/capture/worklist by source, for the capture extension", () => {
+  const call = (qs: string) =>
+    getWorklist(new NextRequest(`http://localhost/api/capture/worklist?${qs}`));
+
+  async function signIn(role: "consumer" | "moderator") {
+    const user = await prisma.user.create({
+      data: {
+        email: `wl-${role}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`,
+        role,
+      },
+    });
+    setMockSession({ user: { id: user.id } });
+  }
+
+  it("needs a signed-in moderator, not a capture key", async () => {
+    expect((await call("source=walmart&view=queue")).status).toBe(401);
+    await signIn("consumer");
+    expect((await call("source=walmart&view=queue")).status).toBe(403);
+  });
+
+  it("finds the store by the site's chain and returns one ordered search list", async () => {
+    await signIn("moderator");
+    const res = await call("source=walmart&view=queue");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.chain.toLowerCase()).toBe("walmart");
+    expect(Array.isArray(body.queue)).toBe(true);
+    for (const l of body.queue) expect(l.url.startsWith("https://www.walmart.ca/en/search?q=")).toBe(true);
+  });
+
+  it("refuses a source with no chain", async () => {
+    await signIn("moderator");
+    expect((await call("source=generic&view=queue")).status).toBe(400);
   });
 });

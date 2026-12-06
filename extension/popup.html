@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Panion Capture</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Panion Capture</h1>
+  <p id="status" class="muted">Loading…</p>
+
+  <div id="actions">
+    <button id="resume" hidden>Resume</button>
+    <button id="restart">Restart search list</button>
+    <button id="reset">Reset count</button>
+    <a id="review" target="_blank" rel="noopener">Open review queue</a>
+  </div>
+
+  <form id="settings">
+    <label>Panion address
+      <input id="origin" type="url" placeholder="https://www.panion.dev" autocomplete="off">
+    </label>
+    <label>Capture key
+      <input id="token" type="password" placeholder="Paste a key from /admin/import" autocomplete="off">
+    </label>
+    <button type="submit">Save</button>
+    <p id="saved" class="muted"></p>
+  </form>
+
+  <p class="muted small">Reads only the store pages you open, and only moves to
+  the next search when you press Next search. Captures wait for your review in
+  Panion before any price changes.</p>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

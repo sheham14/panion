@@ -15,6 +15,8 @@ const config = [
       ".next/**",
       "node_modules/**",
       "prisma/generated/**",
+      // Generated from src/lib/capture/bookmarklet.ts (npm run extension:build).
+      "extension/extractor.js",
       "next-env.d.ts",
     ],
   },

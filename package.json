@@ -16,6 +16,7 @@
     "scrape:flipp": "tsx scripts/scrape-flipp.ts",
     "scrape:dominion": "tsx scripts/scrape-pcexpress.ts",
     "scrape:sobeys": "tsx scripts/scrape-voila.ts",
+    "extension:build": "tsx scripts/build-extension.ts",
     "catalogue:import": "tsx scripts/import-catalogue.ts",
     "snapshot:save": "tsx scripts/snapshot.ts save",
     "snapshot:restore": "tsx scripts/snapshot.ts restore",
