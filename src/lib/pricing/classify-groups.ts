@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { MODELS } from "@/lib/ai/models";
+import { enforceDietGroup } from "@/lib/pricing/diet-groups";
 
 /**
  * Assign products to **equivalence groups** — the unit of cross-brand comparison.
@@ -144,8 +145,11 @@ export async function classifyGroups(
   for (let i = 0; i < products.length; i += batchSize) {
     const batch = products.slice(i, i + batchSize);
     try {
+      const byId = new Map(batch.map((p) => [p.id, p]));
       for (const [id, group] of await classifyBatch(client, batch, known)) {
-        result.set(id, group);
+        const p = byId.get(id);
+        // A free-from product never shares a group with its ordinary version.
+        result.set(id, p ? enforceDietGroup(`${p.brand ?? ""} ${p.name}`, group) : group);
       }
     } catch (err) {
       console.error(
