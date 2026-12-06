@@ -32,6 +32,11 @@ const BodySchema = z
     skipIndexes: z.array(z.number().int().min(0)).max(2000).optional(),
     /** Add products the catalogue lacks, rather than discarding them. */
     createUnmatched: z.boolean().optional().default(false),
+    /**
+     * Write only the rows matched by the retailer's own id with a small price
+     * move ("Apply safe refreshes"). The batch stays queued for the rest.
+     */
+    onlySafeRefreshes: z.boolean().optional().default(false),
   })
   .refine((b) => Boolean(b.capture) !== Boolean(b.batchId), {
     message: "Provide exactly one of capture or batchId",
@@ -57,12 +62,15 @@ export async function POST(req: NextRequest) {
   if (!store.isActive) return badRequest("Store is not active");
 
   let payload: unknown;
+  // When a queued capture was taken in, so a safe refresh already applied
+  // from it is not written to price history a second time.
+  let appliedSince: Date | null = null;
   if (data.batchId) {
     // Scoped to the caller's own pending batches: an id from anywhere else is
     // indistinguishable from one that does not exist.
     const batch = await prisma.captureBatch.findFirst({
       where: { id: data.batchId, userId: user.id, status: "pending" },
-      select: { payload: true, source: true },
+      select: { payload: true, source: true, createdAt: true },
     });
     if (!batch) return notFound("Capture not found");
 
@@ -80,6 +88,7 @@ export async function POST(req: NextRequest) {
     }
 
     payload = batch.payload;
+    appliedSince = batch.createdAt;
   } else {
     try {
       payload = JSON.parse(data.capture as string);
@@ -164,11 +173,14 @@ export async function POST(req: NextRequest) {
     // A capture that can only price products the catalogue already holds is
     // capped at one chain's assortment — see resolveAndIngest.
     createUnmatched: data.createUnmatched ?? false,
+    onlySafeRefreshes: data.onlySafeRefreshes ?? false,
+    appliedSince,
   });
 
   // A real import drains the batch; a dry run leaves it queued so the reviewer
   // can change the store or come back to it.
-  if (data.batchId && !data.dryRun) {
+  // Applying only the safe refreshes leaves the rest of the batch to review.
+  if (data.batchId && !data.dryRun && !data.onlySafeRefreshes) {
     await prisma.captureBatch.updateMany({
       where: { id: data.batchId, userId: user.id, status: "pending" },
       data: { status: "imported", storeId: store.id, reviewedAt: new Date() },

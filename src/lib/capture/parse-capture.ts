@@ -12,6 +12,7 @@
  */
 
 import { parseSize } from "@/lib/pricing/match";
+import { walmartIdFromLink } from "@/lib/capture/walmart-id";
 
 export type CaptureSource = "walmart" | "voila" | "generic";
 
@@ -236,6 +237,11 @@ export function normalizeCaptured(raw: unknown): CapturedItem | null {
   // http or data URL would just produce a broken image later.
   const image = pickString(raw, IMAGE_KEYS);
 
+  // A Walmart tile's link carries the stable product id; its `itemId`
+  // attribute changes between visits (walmart-id.ts). Prefer the link.
+  const link = typeof raw.link === "string" ? raw.link : null;
+  const storeSku = walmartIdFromLink(link) ?? pickString(raw, SKU_KEYS);
+
   return {
     name,
     brand: pickString(raw, BRAND_KEYS),
@@ -243,7 +249,7 @@ export function normalizeCaptured(raw: unknown): CapturedItem | null {
     price,
     isSale,
     regularPrice: isSale ? regularPrice : null,
-    storeSku: pickString(raw, SKU_KEYS),
+    storeSku,
     imageUrl: image && image.startsWith("https://") ? image : null,
   };
 }

@@ -8,6 +8,7 @@ import { ingestObservations } from "@/lib/pricing/ingest";
 import type { PriceObservation } from "@/lib/pricing/types";
 import { verifyMatches, type Verdict } from "@/lib/capture/verify-matches";
 import { classifyGroups } from "@/lib/pricing/classify-groups";
+import { canonicalStoreSku } from "@/lib/capture/walmart-id";
 
 /**
  * Shared core for manual price entry.
@@ -56,6 +57,15 @@ export type PreviewRow = {
    */
   verdict?: Verdict;
   verdictReason?: string;
+  /**
+   * Matched by the retailer's own product id to a row this store already
+   * prices, and the price moved by no more than SAFE_REFRESH_MAX_CHANGE. Such
+   * a row can be applied without reading the pair: identity came from the
+   * retailer, and the original link was approved by a person.
+   */
+  safeRefresh?: boolean;
+  /** A safe refresh this batch already wrote; never written twice. */
+  alreadyApplied?: boolean;
 };
 
 /** A product the capture would add to the catalogue, with its assigned group. */
@@ -111,6 +121,19 @@ export type IngestItemsResult = {
  */
 export const SUSPICIOUS_RATIO = 1.8;
 
+/**
+ * The most a price may move, as a fraction of the one held, and still be
+ * applied as a safe refresh. Bigger moves go to normal review: a real price
+ * change that large is rare, and a pack-size swap under the same id is not.
+ * Owner's call, 2026-11-22: start at 50% and see how it pans out.
+ */
+export const SAFE_REFRESH_MAX_CHANGE = 0.5;
+
+export function isSafeChange(price: number, existing: number | null): boolean {
+  if (existing === null || existing <= 0) return false;
+  return Math.abs(price - existing) / existing <= SAFE_REFRESH_MAX_CHANGE;
+}
+
 export async function resolveAndIngest(opts: {
   storeId: string;
   items: IngestItemInput[];
@@ -136,9 +159,47 @@ export async function resolveAndIngest(opts: {
    * allowed in.
    */
   createUnmatched?: boolean;
+  /**
+   * Write only the safe refreshes (see PreviewRow.safeRefresh) and nothing
+   * else: no other match, no creation. The server decides which rows those
+   * are; the caller cannot widen it.
+   */
+  onlySafeRefreshes?: boolean;
+  /**
+   * A safe refresh whose row was written at or after this time has already
+   * been applied from the same capture, and is skipped rather than recorded
+   * twice in price history.
+   */
+  appliedSince?: Date | null;
 }): Promise<IngestItemsResult> {
   const { storeId, items, submittedBy, observedAt, now, dryRun } = opts;
   const skip = new Set(opts.skipIndexes ?? []);
+
+  // ── Identity by the retailer's own id ───────────────────────────────────
+  //
+  // A capture with a store SKU that this store already prices under exactly
+  // one product is that product: the retailer says so, and a person approved
+  // the original link. No name matching, no model read-back. An id that sits
+  // on two products is a known bad link (PRD10184875, 2026-12-06), so it
+  // falls back to name matching rather than picking one.
+  const productsBySku = new Map<string, Set<string>>();
+  if (items.some((i) => i.storeSku)) {
+    for (const sp of await prisma.storeProduct.findMany({
+      where: { storeId, isActive: true, currentPrice: { not: null }, storeSku: { not: null } },
+      select: { storeSku: true, productId: true },
+    })) {
+      const k = canonicalStoreSku(sp.storeSku);
+      if (!k) continue;
+      const set = productsBySku.get(k) ?? new Set<string>();
+      set.add(sp.productId);
+      productsBySku.set(k, set);
+    }
+  }
+  const skuMatch = (sku: string | null | undefined): string | null => {
+    const k = canonicalStoreSku(sku);
+    const set = k ? productsBySku.get(k) : undefined;
+    return set && set.size === 1 ? [...set][0] : null;
+  };
 
   const catalogue: CanonicalProduct[] = (
     await prisma.product.findMany({
@@ -168,11 +229,23 @@ export async function resolveAndIngest(opts: {
   // append two history rows for a single sighting.
   const seenProductIds = new Set<string>();
 
+  const bySkuIndex = new Map<number, string>();
   for (const [index, item] of items.entries()) {
-    const match = matchProductByBarcodeOrName(
-      { barcode: item.barcode, name: item.name ?? "", brand: item.create?.brand },
-      catalogue,
-    );
+    const productId = skuMatch(item.storeSku);
+    if (productId && !seenProductIds.has(productId)) {
+      bySkuIndex.set(index, productId);
+      seenProductIds.add(productId);
+    }
+  }
+
+  for (const [index, item] of items.entries()) {
+    const skuProductId = bySkuIndex.get(index);
+    const match = skuProductId
+      ? { productId: skuProductId, reason: "store_sku" }
+      : matchProductByBarcodeOrName(
+          { barcode: item.barcode, name: item.name ?? "", brand: item.create?.brand },
+          catalogue,
+        );
 
     if (!match) {
       unresolved.push({
@@ -183,7 +256,7 @@ export async function resolveAndIngest(opts: {
       });
       continue;
     }
-    if (seenProductIds.has(match.productId)) {
+    if (!skuProductId && seenProductIds.has(match.productId)) {
       unresolved.push({
         index,
         barcode: item.barcode ?? null,
@@ -225,7 +298,10 @@ export async function resolveAndIngest(opts: {
       name: true,
       brand: true,
       unitSize: true,
-      storeProducts: { where: { storeId }, select: { currentPrice: true } },
+      storeProducts: {
+        where: { storeId },
+        select: { currentPrice: true, lastScrapedAt: true },
+      },
     },
   });
   const byId = new Map(matched.map((p) => [p.id, p]));
@@ -243,7 +319,7 @@ export async function resolveAndIngest(opts: {
   // is surfaced, and a pair the matcher never proposed is never considered.
   const verdicts = opts.verify
     ? await verifyMatches(
-        resolved.map((r) => {
+        resolved.filter((r) => r.via !== "store_sku").map((r) => {
           const p = byId.get(r.productId);
           return {
             index: r.index,
@@ -261,6 +337,10 @@ export async function resolveAndIngest(opts: {
     const existingPrice = existing == null ? null : Number(existing);
     const price = items[r.index].price;
     const v = verdicts.get(r.index);
+    const safeRefresh = r.via === "store_sku" && isSafeChange(price, existingPrice);
+    const lastWritten = p?.storeProducts[0]?.lastScrapedAt ?? null;
+    const alreadyApplied =
+      safeRefresh && !!opts.appliedSince && !!lastWritten && lastWritten >= opts.appliedSince;
     return {
       index: r.index,
       productId: r.productId,
@@ -271,6 +351,8 @@ export async function resolveAndIngest(opts: {
       existingPrice,
       via: r.via,
       ...(v ? { verdict: v.verdict, verdictReason: v.reason } : {}),
+      ...(safeRefresh ? { safeRefresh: true } : {}),
+      ...(alreadyApplied ? { alreadyApplied: true } : {}),
       suspicious:
         // A rejected or questioned match is suspicious regardless of price —
         // the nuggets and the Dempster's loaves were all priced plausibly.
@@ -288,7 +370,14 @@ export async function resolveAndIngest(opts: {
       .filter(([, v]) => v.verdict === "different")
       .map(([index]) => index),
   );
-  const writable = observations.filter((o) => !rejectedByVerifier.has(o.index));
+  const previewByIndex = new Map(preview.map((r) => [r.index, r]));
+  const writable = observations.filter((o) => {
+    if (rejectedByVerifier.has(o.index)) return false;
+    const row = previewByIndex.get(o.index);
+    if (row?.alreadyApplied) return false;
+    if (opts.onlySafeRefreshes) return Boolean(row?.safeRefresh);
+    return true;
+  });
 
   // ── Products the catalogue does not have ─────────────────────────────────
   //
@@ -317,7 +406,7 @@ export async function resolveAndIngest(opts: {
     ...resolved.filter((r) => skip.has(r.index)).map((r) => r.index),
   ]);
 
-  const creatable = opts.createUnmatched
+  const creatable = opts.createUnmatched && !opts.onlySafeRefreshes
     ? [...notThisProduct]
         .filter((index) => items[index]?.create)
         .sort((a, b) => a - b)

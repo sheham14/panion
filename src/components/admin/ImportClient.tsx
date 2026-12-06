@@ -43,6 +43,10 @@ type PreviewRow = {
   suspicious: boolean;
   verdict?: "same" | "different" | "unsure";
   verdictReason?: string;
+  /** Matched by the retailer's own id, small price move: no reading needed. */
+  safeRefresh?: boolean;
+  /** Already written from this capture by "Apply safe refreshes". */
+  alreadyApplied?: boolean;
 };
 
 type CreationRow = {
@@ -171,6 +175,8 @@ export default function ImportClient({
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [imported, setImported] = useState<PreviewResponse | null>(null);
   const [skipped, setSkipped] = useState<number[]>([]);
+  /** Result of the last "Apply safe refreshes", shown above the preview. */
+  const [safeApplied, setSafeApplied] = useState<{ updated: number; accepted: number } | null>(null);
 
   async function generateToken() {
     setBusy(true);
@@ -244,6 +250,7 @@ export default function ImportClient({
     dryRun: boolean,
     batchId?: string | null,
     storeIdOverride?: string,
+    onlySafeRefreshes = false,
   ) {
     setBusy(true);
     setError(null);
@@ -260,11 +267,19 @@ export default function ImportClient({
           // Rows the reviewer unticked never reach the writer.
           skipIndexes: dryRun ? [] : skipped,
           createUnmatched: addNew,
+          onlySafeRefreshes,
         }),
       });
       const body = await res.json();
       if (!res.ok) {
         setError(body?.error ?? `Request failed (${res.status})`);
+        return;
+      }
+      if (onlySafeRefreshes) {
+        // The batch stays queued: re-preview it, so the applied rows show as
+        // done and the rest are left for review.
+        setSafeApplied({ updated: body.updated ?? 0, accepted: body.accepted ?? 0 });
+        await send(true, useBatch, storeIdOverride);
         return;
       }
       if (dryRun) {
@@ -274,13 +289,20 @@ export default function ImportClient({
         // Suspicious rows start unticked — opt in to writing them, not out.
         // That now includes anything the verifier called different or unsure,
         // which is where a plausible-looking wrong match shows up.
+        // Rows already applied from this capture are never written again.
         setSkipped(
           (body.preview as PreviewRow[])
-            .filter((r) => r.suspicious || (r.verdict && r.verdict !== "same"))
+            .filter(
+              (r) =>
+                r.alreadyApplied ||
+                r.suspicious ||
+                (r.verdict && r.verdict !== "same"),
+            )
             .map((r) => r.index),
         );
       } else {
         setImported(body);
+        setSafeApplied(null);
         setPreview(null);
         setRaw("");
         // An imported batch has left the queue.
@@ -303,6 +325,14 @@ export default function ImportClient({
 
   const willWrite = preview
     ? preview.preview.filter((r) => !skipped.includes(r.index)).length
+    : 0;
+
+  // Safe refreshes still to apply. Only offered for a queued capture: the
+  // batch is what lets the rest wait for review afterwards.
+  const safePending = preview
+    ? preview.preview.filter(
+        (r) => r.safeRefresh && !r.alreadyApplied && !skipped.includes(r.index),
+      ).length
     : 0;
 
   /*
@@ -620,6 +650,40 @@ export default function ImportClient({
             out means the reviewer reads three explanations instead of scanning
             forty raw pairs, which is where attention actually runs out.
           */}
+          {safeApplied && (
+            <p className="mt-3 text-[12px] text-[#0a7a62] dark:text-[#00E5C3]">
+              Applied {safeApplied.accepted} safe refresh
+              {safeApplied.accepted === 1 ? "" : "es"} ({safeApplied.updated} price
+              {safeApplied.updated === 1 ? "" : "s"} changed). The rest of this
+              capture is below.
+            </p>
+          )}
+
+          {/*
+            Safe refreshes: the retailer's own product id already sits on one
+            catalogue product at this store, and the price moved by 50% or
+            less. Identity came from the retailer and was approved by a person
+            when the link was first made, so these need no reading. Anything
+            else (new links, bigger moves, new products) stays in the review
+            below.
+          */}
+          {activeBatch && safePending > 0 && (
+            <div className="mt-3 px-3 py-2.5 rounded-[10px] bg-[#ecfdf5] dark:bg-[#12302a] border border-[#a7f3d0] dark:border-[#1f5c4d] flex items-center gap-3">
+              <p className="flex-1 text-[12px] text-[#065f46] dark:text-[#6ee7b7]">
+                {safePending} price{safePending === 1 ? "" : "s"} matched by
+                Walmart&apos;s own product id, each within 50% of the price we
+                hold.
+              </p>
+              <button
+                onClick={() => send(false, activeBatch, undefined, true)}
+                disabled={busy}
+                className="flex-shrink-0 px-3 py-1.5 rounded-[8px] bg-[#00E5C3] text-[#004d40] text-[12px] font-semibold disabled:opacity-40"
+              >
+                Apply {safePending} safe refresh{safePending === 1 ? "" : "es"}
+              </button>
+            </div>
+          )}
+
           {preview.preview.some((r) => r.verdict && r.verdict !== "same") && (
             <div className="mt-3 px-3 py-2.5 rounded-[10px] bg-[#fffbeb] dark:bg-[#2e2a1e] border border-[#fde68a] dark:border-[#4a3f1e]">
               <p className="text-[12px] font-medium text-[#92400e] dark:text-[#fcd34d]">
@@ -671,6 +735,7 @@ export default function ImportClient({
                   <input
                     type="checkbox"
                     checked={on}
+                    disabled={r.alreadyApplied}
                     onChange={() => toggle(r.index)}
                     className="mt-0.5"
                   />
@@ -682,6 +747,15 @@ export default function ImportClient({
                       → {r.matchedName}
                       {r.matchedSize ? ` · ${r.matchedSize}` : ""}
                     </p>
+                    {(r.alreadyApplied || r.via === "store_sku") && (
+                      <p className="text-[10px] text-[#0a7a62] dark:text-[#00E5C3]">
+                        {r.alreadyApplied
+                          ? "Applied"
+                          : r.safeRefresh
+                            ? "Matched by product id · safe refresh"
+                            : "Matched by product id · price moved more than 50%"}
+                      </p>
+                    )}
                   </div>
                   <div className="text-right flex-shrink-0">
                     <p className="text-[12px] font-semibold text-[#111] dark:text-[#e0e0e0]">
