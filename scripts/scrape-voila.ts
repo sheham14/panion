@@ -26,7 +26,8 @@ if (TARGET_PRODUCTION && !/neon\.tech/i.test(process.env.DATABASE_URL ?? "")) {
  *   npm run scrape:sobeys -- --fast  # no jitter, for local iteration
  *   npm run scrape:sobeys -- --terms milk,bread
  *
- * Requires VOILA_SESSION_COOKIE — Voilà scopes prices to the session rather
+ * Uses the Sobeys session saved from the capture extension in the target
+ * database, else VOILA_SESSION_COOKIE. Voilà scopes prices to the session rather
  * than to a query parameter, so without a St. John's session this quietly
  * returns another province's prices. The run aborts if the response contains no
  * Newfoundland dairy brands.

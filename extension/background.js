@@ -9,6 +9,11 @@
  *
  * It fetches no retailer page and opens no tab. The only navigation is in the
  * "next" handler, which runs when the owner presses "Next search".
+ *
+ * It also refreshes the Sobeys session the weekly scraper uses, when the owner
+ * presses "Refresh Sobeys session" on voila.ca: it reads Voilà's session
+ * cookies (only those) and hands them to Panion, which checks they give St.
+ * John's prices before keeping them.
  */
 import {
   budgetLeft,
@@ -19,6 +24,8 @@ import {
   pruneSent,
   queueIsFresh,
   recentSubmits,
+  sessionCookieString,
+  sessionStatusText,
   sourceForHost,
 } from "./lib.js";
 
@@ -43,6 +50,10 @@ const EMPTY_STATE = {
   last: null,
   queues: {},
   collapsed: false,
+  // The Sobeys session: Panion's status for it, and the last refresh's result.
+  // Never the cookie itself.
+  sessionStatus: null,
+  sessionResult: null,
 };
 
 async function loadState() {
@@ -85,7 +96,98 @@ async function view(state, source) {
     next: nextSearch(q),
     queueError: q && q.error ? q.error : null,
     storeName: q && q.storeName ? q.storeName : null,
+    session: source === "voila" ? sessionView(state) : null,
   };
+}
+
+function sessionView(state) {
+  const st = state.sessionStatus;
+  return {
+    status: st ? st.error || sessionStatusText(st.voila, Date.now()) : null,
+    // A result is news for a few minutes, not every time the menu opens.
+    result:
+      state.sessionResult && Date.now() - (state.sessionResult.at || 0) < 10 * 60 * 1000
+        ? state.sessionResult
+        : null,
+  };
+}
+
+/** Panion's error text, whichever shape the route answered with. */
+function errorText(body, status) {
+  const e = body && body.error;
+  return (e && (e.message || (typeof e === "string" ? e : null))) || `Panion answered ${status}.`;
+}
+
+/** Panion's record of the saved Sobeys session (never the cookie). */
+async function loadSessionStatus(state) {
+  const { origin } = await settings();
+  try {
+    const res = await fetch(`${origin}/api/scraper-credentials`, { credentials: "include" });
+    if (res.status === 401 || res.status === 403) {
+      state.sessionStatus = { error: `Sign in to Panion at ${origin} as the owner to manage the Sobeys session.` };
+      return;
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(errorText(body, res.status));
+    state.sessionStatus = {
+      voila: (body.credentials || []).find((c) => c.source === "voila") || null,
+    };
+  } catch (e) {
+    state.sessionStatus = {
+      error: `Could not load the Sobeys session status (${e && e.message ? e.message : e}).`,
+    };
+  }
+}
+
+/** Voilà's session cookies as the browser would send them to voila.ca. */
+async function readVoilaCookies() {
+  for (const url of ["https://voila.ca/", "https://www.voila.ca/"]) {
+    const value = sessionCookieString(await api.cookies.getAll({ url }));
+    if (value) return value;
+  }
+  return null;
+}
+
+/**
+ * Hand the Sobeys session to Panion. Panion runs one test search with it and
+ * keeps it only if the prices are St. John's ones, so a wrong-region session
+ * never replaces a working one.
+ */
+async function refreshSession(state) {
+  const value = await readVoilaCookies();
+  if (!value) {
+    state.sessionResult = {
+      ok: false,
+      text: "No Voilà session found in this browser. Load voila.ca, choose the St. John's store, then try again.",
+    };
+    return;
+  }
+  const { origin } = await settings();
+  let res;
+  let body = {};
+  try {
+    res = await fetch(`${origin}/api/scraper-credentials`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "voila", value }),
+      credentials: "include",
+    });
+    body = await res.json().catch(() => ({}));
+  } catch {
+    state.sessionResult = { ok: false, text: `Could not reach Panion at ${origin}.` };
+    return;
+  }
+  if (res.status === 401 || res.status === 403) {
+    state.sessionResult = {
+      ok: false,
+      text: `Sign in to Panion at ${origin} as the owner in this browser, then try again.`,
+    };
+    return;
+  }
+  state.sessionResult = res.ok
+    ? { ok: true, text: body.message || "Sobeys session saved." }
+    : { ok: false, text: errorText(body, res.status) };
+  await loadSessionStatus(state);
 }
 
 /** Run the extractor in the page, exactly as the bookmarklet would. */
@@ -290,6 +392,16 @@ async function handle(msg, sender) {
       break;
     case "restartQueue":
       if (source) await loadQueue(state, source, true);
+      break;
+    case "sessionStatus":
+      if (source === "voila") await loadSessionStatus(state);
+      break;
+    case "refreshSession":
+      // Only from the menu, on the owner's press, on a voila.ca tab.
+      if (source === "voila") {
+        await refreshSession(state);
+        if (state.sessionResult) state.sessionResult.at = Date.now();
+      }
       break;
     case "resetCounts":
       state.queuedItems = 0;

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Panion Capture",
-  "version": "0.1.0",
-  "description": "Queues the grocery prices on walmart.ca and voila.ca pages you open, for review in Panion.",
-  "permissions": ["storage", "scripting"],
+  "version": "0.2.0",
+  "description": "Queues the grocery prices on walmart.ca and voila.ca pages you open, for review in Panion, and refreshes the Sobeys session on request.",
+  "permissions": ["storage", "scripting", "cookies"],
   "host_permissions": [
     "https://www.walmart.ca/*",
     "https://voila.ca/*",

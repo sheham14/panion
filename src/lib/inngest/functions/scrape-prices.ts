@@ -9,6 +9,7 @@ import { DEFAULT_SEARCH_TERMS as FLIPP_TERMS, ST_JOHNS_POSTAL_CODE, runFlippCycl
 import { runPcExpressCycle } from "@/lib/pricing/run-pcexpress";
 import { runVoilaCycle } from "@/lib/pricing/run-voila";
 import { prisma } from "@/lib/prisma";
+import { recordCredentialCheck, voilaSessionCookie } from "@/lib/pricing/scraper-credentials";
 import {
   TERMS_PER_STEP,
   loggedFetch,
@@ -165,25 +166,38 @@ export const scrapeSobeys = inngest.createFunction(
     checkpointing: SCRAPE_CHECKPOINTING,
     onFailure: reportFailure(
       "Sobeys",
-      "Most likely VOILA_SESSION_COOKIE has expired. Capture a fresh one (logged out, St. John's store selected; see .env.example) and update it on Vercel.",
+      "Most likely the Sobeys session has expired. Open voila.ca with the St. John's store selected, then press \"Refresh Sobeys session\" in the Panion Capture extension.",
     ),
   },
   async ({ step }) => {
     if (scrapersDisabled()) return { skipped: "SCRAPERS_ENABLED=false" };
-    const sessionCookie = process.env.VOILA_SESSION_COOKIE;
-    if (!sessionCookie) throw new NonRetriableError("VOILA_SESSION_COOKIE is not set on Vercel.");
+
+    // The cookie is read inside each step rather than passed between them, so
+    // it never lands in Inngest's stored step results.
+    const session = async () => {
+      const c = await voilaSessionCookie();
+      if (!c) throw new NonRetriableError("No Sobeys session: none saved from the extension, and VOILA_SESSION_COOKIE is not set.");
+      return c.value;
+    };
 
     // One dairy search first. An expired session answers 200 for another
     // province, so check the region before making 160 more requests with it.
-    const first = await step.run("region-check", () =>
-      loggedFetch("sobeys region-check", 1, async () => {
-        const r = await fetchVoilaProducts({ terms: ["milk"], sessionCookie });
-        return { items: r.products, errors: r.errors };
-      }),
-    );
+    const first = await step.run("region-check", async () => {
+      const sessionCookie = await session();
+      const r = await loggedFetch("sobeys region-check", 1, async () => {
+        const f = await fetchVoilaProducts({ terms: ["milk"], sessionCookie });
+        return { items: f.products, errors: f.errors };
+      });
+      // Noted on the saved cookie, so its lifetime can be measured.
+      if (looksRegionScoped(r.items)) await recordCredentialCheck("voila", true);
+      else if (r.items.length > 0) await recordCredentialCheck("voila", false, "Not scoped to St. John's");
+      return r;
+    });
     if (!looksRegionScoped(first.items)) {
       throw new NonRetriableError(
-        "Voilà returned no Newfoundland dairy brands for \"milk\": VOILA_SESSION_COOKIE is no longer scoped to St. John's.",
+        first.items.length > 0
+          ? "Voilà returned no Newfoundland dairy brands for \"milk\": the Sobeys session is no longer scoped to St. John's."
+          : `Voilà returned nothing for "milk"${first.errors.length ? ` (${first.errors[0]})` : ""}.`,
       );
     }
 
@@ -193,7 +207,7 @@ export const scrapeSobeys = inngest.createFunction(
       parts.push(
         await step.run(`fetch-${i}`, () =>
           loggedFetch(`sobeys fetch-${i}`, batch.length, async () => {
-            const r = await fetchVoilaProducts({ terms: batch, sessionCookie });
+            const r = await fetchVoilaProducts({ terms: batch, sessionCookie: await session() });
             return { items: r.products, errors: r.errors };
           }),
         ),

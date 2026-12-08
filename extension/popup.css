@@ -9,3 +9,8 @@ input { font: inherit; padding: 6px 8px; border: 1px solid #ccc; border-radius: 
 button { font: inherit; padding: 5px 10px; border-radius: 6px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
 button[type="submit"] { background: #00E5C3; border-color: #00E5C3; color: #004d40; font-weight: 600; }
 a { font-size: 12px; }
+#session { border-top: 1px solid #eee; padding: 10px 0; }
+#session h2 { font-size: 13px; margin: 0 0 4px; }
+#session p { margin: 6px 0; }
+.ok { color: #00695c; }
+.bad { color: #b00020; }

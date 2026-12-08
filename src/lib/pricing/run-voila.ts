@@ -9,6 +9,7 @@ import {
 import { matchProduct, type CanonicalProduct } from "@/lib/pricing/match";
 import type { IngestResult } from "@/lib/pricing/types";
 import { ALL_CATALOGUE_TERMS } from "@/lib/pricing/catalogue-terms";
+import { voilaSessionCookie } from "@/lib/pricing/scraper-credentials";
 
 /**
  * One Voilà (Sobeys) cycle: fetch → match → ingest, with a ScrapeRun.
@@ -59,10 +60,13 @@ export async function runVoilaCycle(
   };
   const observedAt = new Date();
 
-  const sessionCookie = opts.sessionCookie ?? process.env.VOILA_SESSION_COOKIE;
+  // The session saved from the extension, else VOILA_SESSION_COOKIE.
+  const sessionCookie =
+    opts.sessionCookie ?? (opts.fetched ? undefined : (await voilaSessionCookie())?.value);
   if (!sessionCookie && !opts.fetched) {
     throw new Error(
-      "VOILA_SESSION_COOKIE is not set. Voilà scopes prices to the session, " +
+      "No Sobeys session: none saved from the extension, and " +
+        "VOILA_SESSION_COOKIE is not set. Voilà scopes prices to the session, " +
         "not to a query parameter — without a St. John's session this returns " +
         "another province's prices. See .env.example.",
     );
@@ -127,9 +131,10 @@ export async function runVoilaCycle(
   if (!opts.skipRegionCheck && fetched.length > 0 && !looksRegionScoped(fetched)) {
     throw new Error(
       "Voilà returned no Newfoundland dairy brands (Central Dairies / " +
-        "Scotsburn), which means VOILA_SESSION_COOKIE is no longer scoped to " +
-        "St. John's. Refusing to ingest another region's prices. Re-capture " +
-        "the cookie from a browser with the St. John's store selected.",
+        "Scotsburn), which means the Sobeys session is no longer scoped to " +
+        "St. John's. Refusing to ingest another region's prices. Refresh it " +
+        "from voila.ca with the St. John's store selected, using the Panion " +
+        "Capture extension.",
     );
   }
 

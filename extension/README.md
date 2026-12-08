@@ -23,6 +23,23 @@ until you approve it there.
   It cannot read or write prices. The key stays in the extension's background
   worker; the store's page never sees it.
 
+## Refreshing the Sobeys session
+
+Panion's weekly Sobeys scrape needs a voila.ca session set to the St. John's
+store, and those sessions stop working after a while. To refresh it: open
+voila.ca, choose the St. John's store, click the extension's icon and press
+**Refresh Sobeys session**. You must be signed in to Panion as the owner in the
+same browser.
+
+- It reads only Voilà's `global_sid`, `VISITORID` and `language` cookies, and
+  only when you press the button. That is what the `cookies` permission is for.
+- Panion runs one test search with them and keeps them only if it gets St.
+  John's prices (Central Dairies or Scotsburn milk). A session for another
+  region is refused, and the working one stays.
+- The menu shows when the session was saved and when a scrape last confirmed
+  it, or that it has stopped working.
+- Never sign in to voila.ca for this. Prices come from a logged-out session.
+
 The page reader (`extractor.js`) is generated from the bookmarklet's source in
 `src/lib/capture/bookmarklet.ts`, so both read pages the same way. After
 changing that file, run `npm run extension:build`. A test fails while they

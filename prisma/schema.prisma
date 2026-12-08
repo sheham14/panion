@@ -185,6 +185,7 @@ model User {
     pushSubscriptions PushSubscription[]
     captureTokens    CaptureToken[]
     captureBatches   CaptureBatch[]
+    scraperCredentials ScraperCredential[]
 
     @@index([email])
     @@index([role])
@@ -253,6 +254,32 @@ model CaptureBatch {
 
     @@index([userId, status, createdAt])
     @@map("capture_batches")
+}
+
+/**
+ * A value a weekly scraper needs that only a real browser can produce, kept
+ * here so the owner can refresh it from the capture extension instead of
+ * editing Vercel's environment. One row per source: "voila" is the Sobeys
+ * session cookie (Voilà scopes prices to the session; see voila.ts).
+ *
+ * The value is never sent back out by any route. The environment variable
+ * (`VOILA_SESSION_COOKIE`) is the fallback while no row exists.
+ */
+model ScraperCredential {
+    source        String    @id
+    value         String
+    /** When this value was saved, so a session's lifetime can be measured. */
+    setAt         DateTime  @map("set_at")
+    /** Last time a scrape or the save itself confirmed it still works. */
+    verifiedAt    DateTime? @map("verified_at")
+    /** Last time a scrape found it no longer works; cleared by a success. */
+    failedAt      DateTime? @map("failed_at")
+    failureReason String?   @map("failure_reason")
+    setById       String?   @map("set_by_id")
+
+    setBy User? @relation(fields: [setById], references: [id], onDelete: SetNull)
+
+    @@map("scraper_credentials")
 }
 
 enum CaptureBatchStatus {

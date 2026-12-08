@@ -129,3 +129,55 @@ export function pauseText(reason, detail) {
       return detail || "Paused.";
   }
 }
+
+/**
+ * The Voilà cookies Panion's Sobeys scraper sends (`VOILA_COOKIE_NAMES` in
+ * `src/lib/pricing/scraper-credentials.ts`). Only these leave the browser;
+ * the server drops anything else too.
+ */
+export const VOILA_COOKIE_NAMES = ["global_sid", "VISITORID", "language"];
+
+/**
+ * A `Cookie` header from `cookies.getAll()` results, keeping only `names`, in
+ * that order, first one of each name. Null when `required` is missing.
+ */
+export function sessionCookieString(cookies, names = VOILA_COOKIE_NAMES, required = "global_sid") {
+  const found = new Map();
+  for (const c of cookies || []) {
+    if (!c || !names.includes(c.name) || !c.value || found.has(c.name)) continue;
+    found.set(c.name, c.value);
+  }
+  if (!found.has(required)) return null;
+  return names
+    .filter((n) => found.has(n))
+    .map((n) => `${n}=${found.get(n)}`)
+    .join("; ");
+}
+
+function ago(iso, now) {
+  const ms = now - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "at an unknown time";
+  const mins = Math.round(ms / 60000);
+  if (mins < 2) return "just now";
+  if (mins < 120) return `${mins} minutes ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours} hours ago`;
+  return `${Math.round(hours / 24)} days ago`;
+}
+
+/** One line about the saved Sobeys session, from `/api/scraper-credentials`. */
+export function sessionStatusText(status, now) {
+  if (!status) return null;
+  if (!status.stored) {
+    return status.envFallback
+      ? "No Sobeys session saved from here yet. The weekly scrape uses the one set on Vercel."
+      : "No Sobeys session saved. The weekly Sobeys scrape can't run until you refresh it.";
+  }
+  if (status.failedAt) {
+    return `The Sobeys session stopped working ${ago(status.failedAt, now)}${
+      status.failureReason ? ` (${status.failureReason})` : ""
+    }. Refresh it.`;
+  }
+  const checked = status.verifiedAt ? `, last confirmed ${ago(status.verifiedAt, now)}` : "";
+  return `Sobeys session saved ${ago(status.setAt, now)}${checked}.`;
+}

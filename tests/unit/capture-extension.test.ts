@@ -11,8 +11,12 @@ import {
   looksLikeBotWall,
   nextSearch,
   pruneSent,
+  sessionCookieString,
+  sessionStatusText,
   sourceForHost,
+  VOILA_COOKIE_NAMES,
 } from "../../extension/lib.js";
+import { VOILA_COOKIE_NAMES as SERVER_VOILA_COOKIE_NAMES } from "@/lib/pricing/scraper-credentials";
 
 /**
  * The capture extension (`extension/`). It reads only pages the owner opens,
@@ -129,8 +133,9 @@ describe("what the extension may do", () => {
   const background = ext("background.js");
   const content = ext("content.js");
 
-  it("asks for no more than storage and scripting, on the two stores and Panion", () => {
-    expect([...manifest.permissions].sort()).toEqual(["scripting", "storage"]);
+  it("asks for no more than storage, scripting and cookies, on the two stores and Panion", () => {
+    // cookies: only for the owner-pressed Sobeys session refresh (see below).
+    expect([...manifest.permissions].sort()).toEqual(["cookies", "scripting", "storage"]);
     const allowedHost = /^https?:\/\/(www\.)?(walmart\.ca|voila\.ca|panion\.dev|localhost:3000)\/\*$/;
     for (const h of manifest.host_permissions as string[]) expect(h).toMatch(allowedHost);
     const retailer = /^https:\/\/(www\.)?(walmart\.ca|voila\.ca)\/\*$/;
@@ -165,5 +170,50 @@ describe("what the extension may do", () => {
     // It only learns whether a key is set (`hasToken`), never the key.
     expect(content).not.toMatch(/\btoken\b/i);
     expect(content).not.toContain("storage.");
+  });
+});
+
+describe("Sobeys session refresh", () => {
+  it("sends only the cookies the scraper uses, the same list as the server", () => {
+    expect(VOILA_COOKIE_NAMES).toEqual([...SERVER_VOILA_COOKIE_NAMES]);
+    const jar = [
+      { name: "_ga", value: "GA1" },
+      { name: "VISITORID", value: "v-9" },
+      { name: "global_sid", value: "abc" },
+      { name: "global_sid", value: "second" },
+      { name: "language", value: "en-CA" },
+    ];
+    expect(sessionCookieString(jar)).toBe("global_sid=abc; VISITORID=v-9; language=en-CA");
+    expect(sessionCookieString([{ name: "VISITORID", value: "v" }])).toBeNull();
+  });
+
+  it("says plainly whether the saved session works", () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    expect(sessionStatusText({ stored: false, envFallback: true }, now)).toMatch(/set on Vercel/);
+    expect(sessionStatusText({ stored: false, envFallback: false }, now)).toMatch(/can't run/);
+    expect(
+      sessionStatusText(
+        { stored: true, setAt: "2026-12-06T12:00:00Z", verifiedAt: "2026-12-10T11:00:00Z", failedAt: null },
+        now,
+      ),
+    ).toBe("Sobeys session saved 4 days ago, last confirmed 60 minutes ago.");
+    expect(
+      sessionStatusText(
+        { stored: true, setAt: "2026-12-06T12:00:00Z", failedAt: "2026-12-10T11:00:00Z", failureReason: "Not scoped to St. John's" },
+        now,
+      ),
+    ).toMatch(/stopped working 60 minutes ago \(Not scoped to St\. John's\)\. Refresh it\./);
+  });
+
+  it("reads cookies in one place only, the owner-pressed refresh, and only Voilà's", () => {
+    const bg = ext("background.js");
+    expect(bg.match(/cookies\.getAll/g)).toHaveLength(1);
+    const reader = bg.slice(bg.indexOf("async function readVoilaCookies"), bg.indexOf("async function refreshSession"));
+    expect(reader).toContain("cookies.getAll");
+    expect([...reader.matchAll(/"(https:\/\/[^"]+)"/g)].map((m) => m[1])).toEqual([
+      "https://voila.ca/",
+      "https://www.voila.ca/",
+    ]);
+    expect(ext("content.js")).not.toMatch(/cookies/);
   });
 });

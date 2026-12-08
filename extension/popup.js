@@ -40,6 +40,14 @@ function show(v, source) {
   $("status").textContent = lines.join(" ");
   $("resume").hidden = !v.paused;
   $("restart").disabled = !source;
+
+  $("session").hidden = !v.session;
+  if (v.session) {
+    $("sessionStatus").textContent = v.session.status || "";
+    const r = v.session.result;
+    $("sessionResult").textContent = r ? r.text : "";
+    $("sessionResult").className = r ? (r.ok ? "ok" : "bad") : "";
+  }
 }
 
 async function init() {
@@ -49,6 +57,7 @@ async function init() {
   $("token").placeholder = s.token ? "A key is saved. Paste a new one to replace it." : "Paste a key from /admin/import";
   $("review").href = `${origin.replace(/\/+$/, "")}/admin/import`;
   await send("state");
+  if ((await activeSource()) === "voila") await send("sessionStatus");
 }
 
 $("settings").addEventListener("submit", async (e) => {
@@ -67,5 +76,15 @@ $("settings").addEventListener("submit", async (e) => {
 $("resume").addEventListener("click", () => send("resume"));
 $("restart").addEventListener("click", () => send("restartQueue"));
 $("reset").addEventListener("click", () => send("resetCounts"));
+$("refreshSession").addEventListener("click", async () => {
+  $("refreshSession").disabled = true;
+  $("sessionResult").className = "";
+  $("sessionResult").textContent = "Checking with Panion…";
+  try {
+    await send("refreshSession");
+  } finally {
+    $("refreshSession").disabled = false;
+  }
+});
 
 init();

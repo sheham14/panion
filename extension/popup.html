@@ -16,6 +16,16 @@
     <a id="review" target="_blank" rel="noopener">Open review queue</a>
   </div>
 
+  <section id="session" hidden>
+    <h2>Sobeys session</h2>
+    <p id="sessionStatus" class="muted"></p>
+    <button id="refreshSession">Refresh Sobeys session</button>
+    <p id="sessionResult"></p>
+    <p class="muted small">Choose the St. John's store on voila.ca first. Panion
+    checks the prices are for St. John's before it keeps the session, so a bad
+    refresh can't replace a working one.</p>
+  </section>
+
   <form id="settings">
     <label>Panion address
       <input id="origin" type="url" placeholder="https://www.panion.dev" autocomplete="off">
