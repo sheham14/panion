@@ -9,7 +9,11 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { setMockSession } from "../setup";
 import { GET, POST } from "@/../src/app/api/scraper-credentials/route";
+import { inngest } from "@/lib/inngest/client";
 import {
+  SOBEYS_MIN_GAP_HOURS,
+  SOBEYS_SCRAPE_EVENT,
+  recentSobeysRun,
   recordCredentialCheck,
   voilaCookieHeader,
   voilaSessionCookie,
@@ -36,6 +40,8 @@ function voilaAnswer(brands: string[]) {
 }
 
 let fetchSpy: ReturnType<typeof vi.spyOn>;
+let sendSpy: ReturnType<typeof vi.spyOn>;
+const SOBEYS_STORE = "test_store_sobeys_credentials";
 const sentCookies: (string | null)[] = [];
 
 function voilaReturns(res: () => Response) {
@@ -67,12 +73,21 @@ async function signIn(role: "consumer" | "moderator" | "store_admin") {
 
 beforeEach(async () => {
   sentCookies.length = 0;
+  vi.stubEnv("SCRAPERS_ENABLED", "true");
+  sendSpy = vi.spyOn(inngest, "send").mockResolvedValue({ ids: ["evt"] } as never);
+  await prisma.store.upsert({
+    where: { id: SOBEYS_STORE },
+    update: {},
+    create: { id: SOBEYS_STORE, chain: "Sobeys", name: "Credentials Test Sobeys" },
+  });
+  await prisma.scrapeRun.deleteMany({ where: { storeId: SOBEYS_STORE } });
   await prisma.scraperCredential.deleteMany();
   await prisma.rateLimit.deleteMany({ where: { key: { startsWith: "scraper-credential:" } } });
 });
 
 afterEach(() => {
   fetchSpy?.mockRestore();
+  sendSpy?.mockRestore();
   vi.unstubAllEnvs();
 });
 
@@ -126,7 +141,7 @@ describe("POST /api/scraper-credentials", () => {
     expect(JSON.stringify(await res.json())).not.toContain("abc123");
   });
 
-  it("keeps the working session when the new one is for another region", async () => {
+  it("keeps the working session when the new one is for another region, and starts no scrape", async () => {
     await signIn("moderator");
     voilaReturns(() => voilaAnswer(["Central Dairies"]));
     await post({ source: "voila", value: GOOD });
@@ -137,6 +152,8 @@ describe("POST /api/scraper-credentials", () => {
     expect(res.status).toBe(422);
     expect((await res.json()).error.message).toMatch(/St\. John's/);
     expect((await prisma.scraperCredential.findUnique({ where: { source: "voila" } }))?.value).toBe(GOOD);
+    // Only the first, good save started a scrape.
+    expect(sendSpy).toHaveBeenCalledTimes(1);
   });
 
   it("saves nothing when Voilà doesn't answer", async () => {
@@ -186,5 +203,61 @@ describe("the saved session in the scrapers", () => {
   it("records nothing while no session is saved", async () => {
     await recordCredentialCheck("voila", false, "x");
     expect(await prisma.scraperCredential.count()).toBe(0);
+  });
+});
+
+describe("refresh and run", () => {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+
+  async function save() {
+    await signIn("moderator");
+    voilaReturns(() => voilaAnswer(["Central Dairies"]));
+    const res = await post({ source: "voila", value: GOOD });
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+
+  it("starts the Sobeys scrape once the session is saved", async () => {
+    const body = await save();
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ name: SOBEYS_SCRAPE_EVENT }));
+    expect(body.scrape).toBe("started");
+    expect(body.message).toMatch(/price refresh started/);
+    // The cookie never goes into the event.
+    expect(JSON.stringify(sendSpy.mock.calls)).not.toContain("abc123");
+  });
+
+  it("starts none when Sobeys prices were refreshed inside the gap", async () => {
+    await prisma.scrapeRun.create({
+      data: { storeId: SOBEYS_STORE, status: "completed", startedAt: ago(SOBEYS_MIN_GAP_HOURS - 3) },
+    });
+    const body = await save();
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(body.scrape).toBe("recent");
+    expect(body.message).toMatch(/refreshed 45 hours ago/);
+  });
+
+  it("ignores runs that failed or are older than the gap", async () => {
+    await prisma.scrapeRun.createMany({
+      data: [
+        { storeId: SOBEYS_STORE, status: "failed", startedAt: ago(1) },
+        { storeId: SOBEYS_STORE, status: "completed", startedAt: ago(SOBEYS_MIN_GAP_HOURS + 1) },
+      ],
+    });
+    expect(await recentSobeysRun()).toBeNull();
+    expect((await save()).scrape).toBe("started");
+  });
+
+  it("respects the kill switch", async () => {
+    vi.stubEnv("SCRAPERS_ENABLED", "false");
+    const body = await save();
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(body.scrape).toBe("disabled");
+  });
+
+  it("still saves the session when the scrape can't be started", async () => {
+    sendSpy.mockRejectedValue(new Error("no event key"));
+    const body = await save();
+    expect(body.scrape).toBe("failed");
+    expect(await prisma.scraperCredential.count()).toBe(1);
   });
 });

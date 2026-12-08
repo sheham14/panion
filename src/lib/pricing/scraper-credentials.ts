@@ -149,3 +149,36 @@ export async function credentialStatuses(): Promise<CredentialStatus[]> {
     };
   });
 }
+
+/**
+ * "Refresh and run": a saved Sobeys session starts the Sobeys scrape at once,
+ * while the session is fresh. The 2026-12-06 session was dead within two
+ * days, so one refreshed on Monday would be useless by Thursday's cron.
+ */
+export const SOBEYS_SCRAPE_EVENT = "pricing/sobeys.scrape-requested";
+
+/**
+ * At most one Sobeys scrape per this many hours, whatever starts it. A refresh
+ * on Wednesday evening and Thursday's cron would otherwise both send ~160
+ * searches to Voilà within a day for the same prices.
+ */
+export const SOBEYS_MIN_GAP_HOURS = 48;
+
+/**
+ * When a Sobeys scrape last wrote prices, if inside SOBEYS_MIN_GAP_HOURS.
+ * Only a run that reached ingest counts: one that failed its region check
+ * wrote nothing and creates no ScrapeRun, so it never blocks a retry.
+ */
+export async function recentSobeysRun(now = new Date()): Promise<Date | null> {
+  const since = new Date(now.getTime() - SOBEYS_MIN_GAP_HOURS * 3_600_000);
+  const run = await prisma.scrapeRun.findFirst({
+    where: {
+      status: "completed",
+      startedAt: { gte: since },
+      store: { chain: { equals: "sobeys", mode: "insensitive" } },
+    },
+    orderBy: { startedAt: "desc" },
+    select: { startedAt: true },
+  });
+  return run?.startedAt ?? null;
+}

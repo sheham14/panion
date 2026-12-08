@@ -80,3 +80,18 @@ describe("each scrape step is its own request", () => {
     }
   });
 });
+
+describe("refresh and run", () => {
+  it("the Sobeys job also starts on the event a saved session sends, one at a time, no retries", async () => {
+    const { scrapeSobeys } = await import("@/lib/inngest/functions/scrape-prices");
+    const { SOBEYS_SCRAPE_EVENT } = await import("@/lib/pricing/scraper-credentials");
+    const opts = scrapeSobeys.opts as {
+      triggers?: { cron?: string; event?: string }[];
+      retries?: number;
+      concurrency?: { limit?: number };
+    };
+    expect(opts.triggers).toEqual([{ cron: "0 11 * * 4" }, { event: SOBEYS_SCRAPE_EVENT }]);
+    expect(opts.retries).toBe(0);
+    expect(opts.concurrency?.limit).toBe(1);
+  });
+});

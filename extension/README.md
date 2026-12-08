@@ -36,6 +36,10 @@ same browser.
 - Panion runs one test search with them and keeps them only if it gets St.
   John's prices (Central Dairies or Scotsburn milk). A session for another
   region is refused, and the working one stays.
+- Once saved, Panion starts the Sobeys price refresh straight away, while
+  the session is fresh (about 10 minutes; it emails you if it fails). Not if
+  Sobeys prices were refreshed in the last 48 hours, by this or by the
+  Thursday schedule.
 - The menu shows when the session was saved and when a scrape last confirmed
   it, or that it has stopped working.
 - Never sign in to voila.ca for this. Prices come from a logged-out session.

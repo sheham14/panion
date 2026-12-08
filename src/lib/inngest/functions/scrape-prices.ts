@@ -9,7 +9,13 @@ import { DEFAULT_SEARCH_TERMS as FLIPP_TERMS, ST_JOHNS_POSTAL_CODE, runFlippCycl
 import { runPcExpressCycle } from "@/lib/pricing/run-pcexpress";
 import { runVoilaCycle } from "@/lib/pricing/run-voila";
 import { prisma } from "@/lib/prisma";
-import { recordCredentialCheck, voilaSessionCookie } from "@/lib/pricing/scraper-credentials";
+import {
+  SOBEYS_MIN_GAP_HOURS,
+  SOBEYS_SCRAPE_EVENT,
+  recentSobeysRun,
+  recordCredentialCheck,
+  voilaSessionCookie,
+} from "@/lib/pricing/scraper-credentials";
 import {
   TERMS_PER_STEP,
   loggedFetch,
@@ -154,12 +160,21 @@ export const scrapeDominion = inngest.createFunction(
   },
 );
 
-/** Sobeys (Voilà): regular and promo prices, scoped by a St. John's session. */
+/**
+ * Sobeys (Voilà): regular and promo prices, scoped by a St. John's session.
+ *
+ * Runs on Thursday's cron and whenever the owner saves a fresh session from
+ * the extension ("refresh and run"), since sessions die within days. Either
+ * way, at most once per SOBEYS_MIN_GAP_HOURS.
+ */
 export const scrapeSobeys = inngest.createFunction(
   {
     id: "pricing-scrape-sobeys",
     name: "Weekly catalogue scrape (Sobeys / Voilà)",
-    triggers: [{ cron: "0 11 * * 4" }], // an hour after Dominion
+    triggers: [
+      { cron: "0 11 * * 4" }, // an hour after Dominion
+      { event: SOBEYS_SCRAPE_EVENT },
+    ],
     retries: 0,
     concurrency: { limit: 1 },
     // One step per request: see SCRAPE_CHECKPOINTING.
@@ -171,6 +186,12 @@ export const scrapeSobeys = inngest.createFunction(
   },
   async ({ step }) => {
     if (scrapersDisabled()) return { skipped: "SCRAPERS_ENABLED=false" };
+
+    // Decided inside a step so a replay can't change its mind.
+    const recent = await step.run("recent-run", async () => (await recentSobeysRun())?.toISOString() ?? null);
+    if (recent) {
+      return { skipped: `Sobeys prices were refreshed at ${recent}, inside ${SOBEYS_MIN_GAP_HOURS} h` };
+    }
 
     // The cookie is read inside each step rather than passed between them, so
     // it never lands in Inngest's stored step results.

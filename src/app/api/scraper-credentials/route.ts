@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiError, badRequest, forbidden, tooManyRequests } from "@/lib/api-error";
 import { requireElevatedRole } from "@/lib/admin/require-role";
 import { hitRateLimit } from "@/lib/rate-limit";
+import { inngest } from "@/lib/inngest/client";
 import { fetchVoilaProducts, looksRegionScoped } from "@/lib/pricing/adapters/voila";
 import {
+  SOBEYS_SCRAPE_EVENT,
   credentialStatuses,
   isCredentialSource,
+  recentSobeysRun,
   saveCredential,
   voilaCookieHeader,
 } from "@/lib/pricing/scraper-credentials";
@@ -24,6 +27,11 @@ import {
  * region answers 200 like a good one (CLAUDE.md rule 6), so the save runs one
  * "milk" search with it and keeps it only if Newfoundland dairies come back.
  * A bad refresh therefore never replaces a good cookie.
+ *
+ * A saved session then starts the Sobeys scrape at once ("refresh and run"),
+ * because sessions die within days and would be dead by the next cron. The
+ * job itself skips if Sobeys prices were refreshed recently; the check here
+ * only lets the popup say so.
  *
  * No route returns a saved value.
  */
@@ -90,10 +98,40 @@ export async function POST(req: NextRequest) {
 
   const saved = await saveCredential("voila", parsed.header, userId!);
   console.log(`[scraper-credentials] voila session refreshed by ${userId}; region check passed`);
+
+  const scrape = await startSobeysScrape(userId!);
   return NextResponse.json({
     ok: true,
     source: saved.source,
     setAt: saved.setAt.toISOString(),
-    message: "Sobeys session saved. St. John's prices confirmed.",
+    scrape: scrape.state,
+    message: `Sobeys session saved. St. John's prices confirmed. ${scrape.text}`,
   });
+}
+
+type ScrapeStart = { state: "started" | "recent" | "disabled" | "failed"; text: string };
+
+/** Start the Sobeys scrape with the session just saved, unless it ran lately. */
+async function startSobeysScrape(userId: string): Promise<ScrapeStart> {
+  if (process.env.SCRAPERS_ENABLED === "false") {
+    return { state: "disabled", text: "Scrapes are switched off, so no price refresh was started." };
+  }
+  const recent = await recentSobeysRun();
+  if (recent) {
+    const hours = Math.max(1, Math.round((Date.now() - recent.getTime()) / 3_600_000));
+    return {
+      state: "recent",
+      text: `Sobeys prices were refreshed ${hours} hour${hours === 1 ? "" : "s"} ago, so no new refresh was started.`,
+    };
+  }
+  try {
+    await inngest.send({ name: SOBEYS_SCRAPE_EVENT, data: { requestedBy: userId } });
+  } catch (err) {
+    console.error("[scraper-credentials] could not start the Sobeys scrape:", err);
+    return { state: "failed", text: "The Sobeys price refresh could not be started; Thursday's run will use this session." };
+  }
+  return {
+    state: "started",
+    text: "Sobeys price refresh started. It takes about 10 minutes, and Panion emails you if it fails.",
+  };
 }
