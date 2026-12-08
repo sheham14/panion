@@ -14,3 +14,6 @@ a { font-size: 12px; }
 #session p { margin: 6px 0; }
 .ok { color: #00695c; }
 .bad { color: #b00020; }
+#progressBox { margin: 8px 0; }
+#progressBox p { margin: 4px 0 0; }
+#progressBar { width: 100%; height: 8px; accent-color: #00897b; }

@@ -40,6 +40,12 @@ same browser.
   the session is fresh (about 10 minutes; it emails you if it fails). Not if
   Sobeys prices were refreshed in the last 48 hours, by this or by the
   Thursday schedule.
+- While the refresh runs, the extension's icon shows how far it has got
+  (`44%`), then `✓` or a red `!` for half an hour. The menu shows a progress
+  bar and "72 of 160 searches", then what changed. The worker checks Panion
+  every 10 seconds while a refresh runs (the `alarms` permission wakes it if
+  Chrome put it to sleep), and not at all otherwise. It never touches a tab
+  or a store page on a timer.
 - The menu shows when the session was saved and when a scrape last confirmed
   it, or that it has stopped working.
 - Never sign in to voila.ca for this. Prices come from a logged-out session.

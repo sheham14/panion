@@ -5,6 +5,10 @@
  */
 import { sourceForHost } from "./lib.js";
 
+/** How often the open menu re-reads a running Sobeys refresh. */
+const MENU_POLL_MS = 3000;
+let menuPoll = null;
+
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULT_ORIGIN = "https://www.panion.dev";
 const $ = (id) => document.getElementById(id);
@@ -41,6 +45,16 @@ function show(v, source) {
   $("resume").hidden = !v.paused;
   $("restart").disabled = !source;
 
+  $("progressBox").hidden = !v.progress;
+  $("progress").textContent = v.progress || "";
+  $("progressBar").hidden = !v.progressActive;
+  if (typeof v.progressPercent === "number") $("progressBar").value = v.progressPercent;
+  if (v.progressActive && !menuPoll) menuPoll = setInterval(() => send("progress"), MENU_POLL_MS);
+  if (!v.progressActive && menuPoll) {
+    clearInterval(menuPoll);
+    menuPoll = null;
+  }
+
   $("session").hidden = !v.session;
   if (v.session) {
     $("sessionStatus").textContent = v.session.status || "";
@@ -57,7 +71,7 @@ async function init() {
   $("token").placeholder = s.token ? "A key is saved. Paste a new one to replace it." : "Paste a key from /admin/import";
   $("review").href = `${origin.replace(/\/+$/, "")}/admin/import`;
   await send("state");
-  if ((await activeSource()) === "voila") await send("sessionStatus");
+  await send("progress");
 }
 
 $("settings").addEventListener("submit", async (e) => {

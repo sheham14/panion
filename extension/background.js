@@ -13,14 +13,22 @@
  * It also refreshes the Sobeys session the weekly scraper uses, when the owner
  * presses "Refresh Sobeys session" on voila.ca: it reads Voilà's session
  * cookies (only those) and hands them to Panion, which checks they give St.
- * John's prices before keeping them.
+ * John's prices before keeping them, then refreshes Sobeys prices with them.
+ * While that runs, it shows progress on its icon and in the menu, read from
+ * Panion every 10 seconds (an alarm wakes it if Chrome put it to sleep).
  */
 import {
+  BADGE_SHOWN_MS,
+  PROGRESS_POLL_MS,
+  badgeFor,
   budgetLeft,
   freshItems,
   looksLikeBotWall,
   nextSearch,
   pauseText,
+  progressActive,
+  progressPercent,
+  progressText,
   pruneSent,
   queueIsFresh,
   recentSubmits,
@@ -54,6 +62,8 @@ const EMPTY_STATE = {
   // Never the cookie itself.
   sessionStatus: null,
   sessionResult: null,
+  // The Sobeys price refresh's progress, as Panion last reported it.
+  progress: null,
 };
 
 async function loadState() {
@@ -97,8 +107,67 @@ async function view(state, source) {
     queueError: q && q.error ? q.error : null,
     storeName: q && q.storeName ? q.storeName : null,
     session: source === "voila" ? sessionView(state) : null,
+    progress: progressText(state.progress, Date.now()),
+    progressActive: progressActive(state.progress, Date.now()),
+    progressPercent: progressPercent(state.progress),
   };
 }
+
+// ── Sobeys refresh progress: the icon badge and the polling behind it ──────
+
+const PROGRESS_ALARM = "panion-progress";
+const BADGE_ALARM = "panion-badge";
+let pollTimer = null;
+
+async function updateBadge(state) {
+  const b = badgeFor(state.progress, Date.now());
+  await api.action.setBadgeText({ text: b ? b.text : "" });
+  if (b) await api.action.setBadgeBackgroundColor({ color: b.color });
+}
+
+/**
+ * Keep checking while a refresh runs: a 10 s timer while the worker is
+ * awake, and a 30 s alarm that wakes it if Chrome stopped it. Once it ends,
+ * one alarm clears the ✓ or ! later.
+ */
+async function schedule(state) {
+  const now = Date.now();
+  if (progressActive(state.progress, now)) {
+    if (!pollTimer) {
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        poll();
+      }, PROGRESS_POLL_MS);
+    }
+    if (!(await api.alarms.get(PROGRESS_ALARM))) {
+      await api.alarms.create(PROGRESS_ALARM, { periodInMinutes: 0.5 });
+    }
+    return;
+  }
+  await api.alarms.clear(PROGRESS_ALARM);
+  const finished = state.progress && state.progress.finishedAt;
+  if (finished) {
+    const when = new Date(finished).getTime() + BADGE_SHOWN_MS + 1000;
+    if (when > now) await api.alarms.create(BADGE_ALARM, { when });
+  }
+}
+
+function poll() {
+  return serial(async () => {
+    const state = await loadState();
+    await loadSessionStatus(state);
+    await saveState(state);
+    await updateBadge(state);
+    await schedule(state);
+  }).catch(() => {});
+}
+
+api.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === PROGRESS_ALARM) poll();
+  if (alarm.name === BADGE_ALARM) {
+    serial(async () => updateBadge(await loadState())).catch(() => {});
+  }
+});
 
 function sessionView(state) {
   const st = state.sessionStatus;
@@ -132,6 +201,7 @@ async function loadSessionStatus(state) {
     state.sessionStatus = {
       voila: (body.credentials || []).find((c) => c.source === "voila") || null,
     };
+    state.progress = (body.progress && body.progress.sobeys) || null;
   } catch (e) {
     state.sessionStatus = {
       error: `Could not load the Sobeys session status (${e && e.message ? e.message : e}).`,
@@ -396,6 +466,10 @@ async function handle(msg, sender) {
     case "sessionStatus":
       if (source === "voila") await loadSessionStatus(state);
       break;
+    case "progress":
+      // From the menu while it is open, on any tab.
+      await loadSessionStatus(state);
+      break;
     case "refreshSession":
       // Only from the menu, on the owner's press, on a voila.ca tab.
       if (source === "voila") {
@@ -414,6 +488,8 @@ async function handle(msg, sender) {
   }
 
   await saveState(state);
+  await updateBadge(state);
+  await schedule(state);
   return view(state, source);
 }
 

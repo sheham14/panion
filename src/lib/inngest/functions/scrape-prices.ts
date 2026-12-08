@@ -17,6 +17,13 @@ import {
   voilaSessionCookie,
 } from "@/lib/pricing/scraper-credentials";
 import {
+  progressDone,
+  progressFailed,
+  progressMatching,
+  progressSearched,
+  progressStarted,
+} from "@/lib/pricing/scrape-progress";
+import {
   TERMS_PER_STEP,
   loggedFetch,
   batches,
@@ -160,6 +167,11 @@ export const scrapeDominion = inngest.createFunction(
   },
 );
 
+const sobeysFailureEmail = reportFailure(
+  "Sobeys",
+  "Most likely the Sobeys session has expired. Open voila.ca with the St. John's store selected, then press \"Refresh Sobeys session\" in the Panion Capture extension.",
+);
+
 /**
  * Sobeys (Voilà): regular and promo prices, scoped by a St. John's session.
  *
@@ -179,18 +191,23 @@ export const scrapeSobeys = inngest.createFunction(
     concurrency: { limit: 1 },
     // One step per request: see SCRAPE_CHECKPOINTING.
     checkpointing: SCRAPE_CHECKPOINTING,
-    onFailure: reportFailure(
-      "Sobeys",
-      "Most likely the Sobeys session has expired. Open voila.ca with the St. John's store selected, then press \"Refresh Sobeys session\" in the Panion Capture extension.",
-    ),
+    onFailure: async (ctx: { error: Error }) => {
+      await progressFailed("sobeys", ctx.error.message);
+      await sobeysFailureEmail(ctx);
+    },
   },
-  async ({ step }) => {
+  async ({ step, event }) => {
     if (scrapersDisabled()) return { skipped: "SCRAPERS_ENABLED=false" };
 
     // Decided inside a step so a replay can't change its mind.
     const recent = await step.run("recent-run", async () => (await recentSobeysRun())?.toISOString() ?? null);
     if (recent) {
-      return { skipped: `Sobeys prices were refreshed at ${recent}, inside ${SOBEYS_MIN_GAP_HOURS} h` };
+      const skipped = `Sobeys prices were refreshed at ${recent}, inside ${SOBEYS_MIN_GAP_HOURS} h`;
+      // A run the owner asked for ends visibly, not stuck at "queued".
+      if (event?.name === SOBEYS_SCRAPE_EVENT) {
+        await step.run("note-skip", () => progressFailed("sobeys", `Skipped: ${skipped}.`));
+      }
+      return { skipped };
     }
 
     // The cookie is read inside each step rather than passed between them, so
@@ -201,9 +218,13 @@ export const scrapeSobeys = inngest.createFunction(
       return c.value;
     };
 
+    const terms = ALL_CATALOGUE_TERMS.filter((t) => t !== "milk");
+    const totalSearches = terms.length + 1;
+
     // One dairy search first. An expired session answers 200 for another
     // province, so check the region before making 160 more requests with it.
     const first = await step.run("region-check", async () => {
+      await progressStarted("sobeys", totalSearches);
       const sessionCookie = await session();
       const r = await loggedFetch("sobeys region-check", 1, async () => {
         const f = await fetchVoilaProducts({ terms: ["milk"], sessionCookie });
@@ -212,6 +233,7 @@ export const scrapeSobeys = inngest.createFunction(
       // Noted on the saved cookie, so its lifetime can be measured.
       if (looksRegionScoped(r.items)) await recordCredentialCheck("voila", true);
       else if (r.items.length > 0) await recordCredentialCheck("voila", false, "Not scoped to St. John's");
+      await progressSearched("sobeys", 1);
       return r;
     });
     if (!looksRegionScoped(first.items)) {
@@ -222,16 +244,17 @@ export const scrapeSobeys = inngest.createFunction(
       );
     }
 
-    const terms = ALL_CATALOGUE_TERMS.filter((t) => t !== "milk");
     const parts = [first];
     for (const [i, batch] of batches(terms, TERMS_PER_STEP).entries()) {
       parts.push(
-        await step.run(`fetch-${i}`, () =>
-          loggedFetch(`sobeys fetch-${i}`, batch.length, async () => {
-            const r = await fetchVoilaProducts({ terms: batch, sessionCookie: await session() });
-            return { items: r.products, errors: r.errors };
-          }),
-        ),
+        await step.run(`fetch-${i}`, async () => {
+          const r = await loggedFetch(`sobeys fetch-${i}`, batch.length, async () => {
+            const f = await fetchVoilaProducts({ terms: batch, sessionCookie: await session() });
+            return { items: f.products, errors: f.errors };
+          });
+          await progressSearched("sobeys", 1 + Math.min((i + 1) * TERMS_PER_STEP, terms.length));
+          return r;
+        }),
       );
     }
     const { items, errors } = mergeBatches(parts, (p) => p.productId);
@@ -242,8 +265,15 @@ export const scrapeSobeys = inngest.createFunction(
     }
 
     // runVoilaCycle repeats the region check over everything fetched.
-    return await step.run("match-and-ingest", () =>
-      runVoilaCycle({ fetched: { products: items, errors } }),
-    );
+    return await step.run("match-and-ingest", async () => {
+      await progressMatching("sobeys");
+      const summary = await runVoilaCycle({ fetched: { products: items, errors } });
+      await progressDone("sobeys", {
+        checked: summary.ingest?.accepted ?? 0,
+        changed: summary.ingest?.updated ?? 0,
+        unmatched: summary.unmatched,
+      });
+      return summary;
+    });
   },
 );

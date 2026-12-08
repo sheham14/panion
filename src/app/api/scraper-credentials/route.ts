@@ -12,6 +12,7 @@ import {
   saveCredential,
   voilaCookieHeader,
 } from "@/lib/pricing/scraper-credentials";
+import { PROGRESS_STALE_MS, getProgress, progressFailed, progressQueued } from "@/lib/pricing/scrape-progress";
 
 /**
  * Refresh a scraper's browser-made credential from the capture extension
@@ -33,6 +34,9 @@ import {
  * job itself skips if Sobeys prices were refreshed recently; the check here
  * only lets the popup say so.
  *
+ * GET also returns the Sobeys run's live progress, which the extension
+ * polls for its progress line and icon badge.
+ *
  * No route returns a saved value.
  */
 
@@ -49,7 +53,8 @@ async function requireOwner() {
 export async function GET() {
   const { error } = await requireOwner();
   if (error) return error;
-  return NextResponse.json({ credentials: await credentialStatuses() });
+  const [credentials, sobeys] = await Promise.all([credentialStatuses(), getProgress("sobeys")]);
+  return NextResponse.json({ credentials, progress: { sobeys } });
 }
 
 export async function POST(req: NextRequest) {
@@ -109,12 +114,24 @@ export async function POST(req: NextRequest) {
   });
 }
 
-type ScrapeStart = { state: "started" | "recent" | "disabled" | "failed"; text: string };
+type ScrapeStart = {
+  state: "started" | "running" | "recent" | "disabled" | "failed";
+  text: string;
+};
 
 /** Start the Sobeys scrape with the session just saved, unless it ran lately. */
 async function startSobeysScrape(userId: string): Promise<ScrapeStart> {
   if (process.env.SCRAPERS_ENABLED === "false") {
     return { state: "disabled", text: "Scrapes are switched off, so no price refresh was started." };
+  }
+  const progress = await getProgress("sobeys");
+  if (
+    progress &&
+    ["queued", "searching", "matching"].includes(progress.phase) &&
+    Date.now() - Date.parse(progress.updatedAt) < PROGRESS_STALE_MS
+  ) {
+    // It will use the session just saved for its remaining searches.
+    return { state: "running", text: "A Sobeys price refresh is already running." };
   }
   const recent = await recentSobeysRun();
   if (recent) {
@@ -124,10 +141,12 @@ async function startSobeysScrape(userId: string): Promise<ScrapeStart> {
       text: `Sobeys prices were refreshed ${hours} hour${hours === 1 ? "" : "s"} ago, so no new refresh was started.`,
     };
   }
+  await progressQueued("sobeys");
   try {
     await inngest.send({ name: SOBEYS_SCRAPE_EVENT, data: { requestedBy: userId } });
   } catch (err) {
     console.error("[scraper-credentials] could not start the Sobeys scrape:", err);
+    await progressFailed("sobeys", "The price refresh could not be started.");
     return { state: "failed", text: "The Sobeys price refresh could not be started; Thursday's run will use this session." };
   }
   return {

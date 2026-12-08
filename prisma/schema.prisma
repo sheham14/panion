@@ -282,6 +282,28 @@ model ScraperCredential {
     @@map("scraper_credentials")
 }
 
+/**
+ * Live progress of a scrape the owner is watching, one row per job
+ * ("sobeys"), overwritten by each run. The capture extension polls it for
+ * its progress line and icon badge. Written inside the job's steps, so a
+ * replayed step rewrites the same values rather than counting twice.
+ */
+model ScrapeProgress {
+    job           String    @id
+    /** queued | searching | matching | done | failed */
+    phase         String
+    searchesDone  Int       @default(0) @map("searches_done")
+    searchesTotal Int       @default(0) @map("searches_total")
+    startedAt     DateTime  @map("started_at")
+    finishedAt    DateTime? @map("finished_at")
+    /** Counts for the finished line: checked, changed, unmatched. */
+    result        Json?
+    error         String?
+    updatedAt     DateTime  @updatedAt @map("updated_at")
+
+    @@map("scrape_progress")
+}
+
 enum CaptureBatchStatus {
     pending
     imported

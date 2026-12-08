@@ -181,3 +181,92 @@ export function sessionStatusText(status, now) {
   const checked = status.verifiedAt ? `, last confirmed ${ago(status.verifiedAt, now)}` : "";
   return `Sobeys session saved ${ago(status.setAt, now)}${checked}.`;
 }
+
+/**
+ * A Sobeys refresh that has reported nothing for this long is no longer shown
+ * as running. Same figure as `PROGRESS_STALE_MS` in
+ * `src/lib/pricing/scrape-progress.ts`.
+ */
+export const PROGRESS_STALE_MS = 15 * 60 * 1000;
+
+/** How long a finished refresh keeps its line in the menu. */
+export const PROGRESS_SHOWN_MS = 24 * 60 * 60 * 1000;
+
+/** How long a finished refresh keeps its ✓ or ! on the icon. */
+export const BADGE_SHOWN_MS = 30 * 60 * 1000;
+
+/** How often the worker checks a running refresh. */
+export const PROGRESS_POLL_MS = 10 * 1000;
+
+const RUNNING = ["queued", "searching", "matching"];
+
+/** Whether a refresh is under way and still reporting. */
+export function progressActive(p, now) {
+  return Boolean(
+    p && RUNNING.includes(p.phase) && now - new Date(p.updatedAt).getTime() < PROGRESS_STALE_MS,
+  );
+}
+
+function stalled(p, now) {
+  return Boolean(p && RUNNING.includes(p.phase) && !progressActive(p, now));
+}
+
+function finishedWithin(p, ms, now) {
+  return Boolean(p && p.finishedAt && now - new Date(p.finishedAt).getTime() < ms);
+}
+
+/** Share of the refresh done, 0-100. Matching counts as the last few percent. */
+export function progressPercent(p) {
+  if (!p || p.phase === "queued" || !p.searchesTotal) return 0;
+  if (p.phase === "matching") return 99;
+  if (p.phase === "done") return 100;
+  return Math.min(98, Math.floor((p.searchesDone / p.searchesTotal) * 98));
+}
+
+/** The menu's progress line, or null when there is nothing recent to say. */
+export function progressText(p, now) {
+  if (!p) return null;
+  if (stalled(p, now)) {
+    return "The Sobeys price refresh hasn't reported for 15 minutes. Check its run in the Inngest dashboard.";
+  }
+  switch (p.phase) {
+    case "queued":
+      return "Sobeys price refresh: starting…";
+    case "searching":
+      return `Refreshing Sobeys prices: ${p.searchesDone} of ${p.searchesTotal} searches (${progressPercent(p)}%), started ${ago(p.startedAt, now)}.`;
+    case "matching":
+      return `Refreshing Sobeys prices: all ${p.searchesTotal} searches done, matching them to the catalogue…`;
+    case "done": {
+      if (!finishedWithin(p, PROGRESS_SHOWN_MS, now)) return null;
+      const r = p.result || {};
+      return `Sobeys prices refreshed ${ago(p.finishedAt, now)}: ${r.checked ?? 0} prices checked, ${r.changed ?? 0} changed, ${r.unmatched ?? 0} products not matched.`;
+    }
+    case "failed":
+      if (!finishedWithin(p, PROGRESS_SHOWN_MS, now)) return null;
+      return /^Skipped:/.test(p.error || "")
+        ? `Sobeys price refresh skipped ${ago(p.finishedAt, now)}. ${p.error.replace(/^Skipped:\s*/, "")}`
+        : `The Sobeys price refresh failed ${ago(p.finishedAt, now)}: ${p.error || "no reason given"}`;
+    default:
+      return null;
+  }
+}
+
+/** What the extension icon shows: `{ text, color }`, or null to clear it. */
+export function badgeFor(p, now) {
+  if (progressActive(p, now)) {
+    return p.phase === "queued"
+      ? { text: "…", color: "#607d8b" }
+      : { text: `${progressPercent(p)}%`, color: "#00897b" };
+  }
+  if (p && p.phase === "done" && finishedWithin(p, BADGE_SHOWN_MS, now)) {
+    return { text: "✓", color: "#00897b" };
+  }
+  if (p && p.phase === "failed" && finishedWithin(p, BADGE_SHOWN_MS, now)) {
+    return /^Skipped:/.test(p.error || "") ? null : { text: "!", color: "#b00020" };
+  }
+  // A stall is worth a look for a day, not forever.
+  if (stalled(p, now) && now - new Date(p.updatedAt).getTime() < PROGRESS_SHOWN_MS) {
+    return { text: "?", color: "#b26a00" };
+  }
+  return null;
+}

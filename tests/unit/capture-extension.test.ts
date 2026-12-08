@@ -11,12 +11,18 @@ import {
   looksLikeBotWall,
   nextSearch,
   pruneSent,
+  badgeFor,
+  progressActive,
+  progressPercent,
+  progressText,
+  PROGRESS_STALE_MS,
   sessionCookieString,
   sessionStatusText,
   sourceForHost,
   VOILA_COOKIE_NAMES,
 } from "../../extension/lib.js";
 import { VOILA_COOKIE_NAMES as SERVER_VOILA_COOKIE_NAMES } from "@/lib/pricing/scraper-credentials";
+import { PROGRESS_STALE_MS as SERVER_PROGRESS_STALE_MS } from "@/lib/pricing/scrape-progress";
 
 /**
  * The capture extension (`extension/`). It reads only pages the owner opens,
@@ -133,9 +139,10 @@ describe("what the extension may do", () => {
   const background = ext("background.js");
   const content = ext("content.js");
 
-  it("asks for no more than storage, scripting and cookies, on the two stores and Panion", () => {
+  it("asks for no more than storage, scripting, cookies and alarms, on the two stores and Panion", () => {
     // cookies: only for the owner-pressed Sobeys session refresh (see below).
-    expect([...manifest.permissions].sort()).toEqual(["cookies", "scripting", "storage"]);
+    // alarms: only to keep checking a running Sobeys refresh for the badge.
+    expect([...manifest.permissions].sort()).toEqual(["alarms", "cookies", "scripting", "storage"]);
     const allowedHost = /^https?:\/\/(www\.)?(walmart\.ca|voila\.ca|panion\.dev|localhost:3000)\/\*$/;
     for (const h of manifest.host_permissions as string[]) expect(h).toMatch(allowedHost);
     const retailer = /^https:\/\/(www\.)?(walmart\.ca|voila\.ca)\/\*$/;
@@ -155,8 +162,24 @@ describe("what the extension may do", () => {
       /tabs\.create|window\.open|location\.(href\s*=|assign|replace)|\.click\(\)|scrollTo|scrollBy/;
     for (const src of [background, content]) {
       expect(src).not.toMatch(forbidden);
-      expect(src).not.toMatch(/setInterval|alarms\./);
+      expect(src).not.toMatch(/setInterval/);
     }
+    expect(content).not.toMatch(/setTimeout\([^)]*(capture|next)|alarms\./);
+  });
+
+  it("runs on a timer only to re-read a Sobeys refresh's progress from Panion", () => {
+    // Nothing captures or moves on its own (rule 7). The worker's one timer and
+    // its alarms only ask Panion how the refresh is going, and set the badge.
+    const timers = background.slice(
+      background.indexOf("const PROGRESS_ALARM"),
+      background.indexOf("function sessionView"),
+    );
+    expect(timers).toContain("alarms.create");
+    expect(timers).not.toMatch(/tabs\.|executeScript|capture\(|fetch\(|"next"/);
+    expect(background.match(/setTimeout\(/g)).toHaveLength(1);
+    expect(background.match(/alarms\.onAlarm\.addListener/g)).toHaveLength(1);
+    const status = background.slice(background.indexOf("async function loadSessionStatus"));
+    expect(status.slice(0, 400)).toContain("/api/scraper-credentials");
   });
 
   it("only queues captures: posts to submit without cookies, never to import", () => {
@@ -215,5 +238,82 @@ describe("Sobeys session refresh", () => {
       "https://www.voila.ca/",
     ]);
     expect(ext("content.js")).not.toMatch(/cookies/);
+  });
+});
+
+describe("Sobeys refresh progress", () => {
+  const now = Date.parse("2026-12-08T21:10:00Z");
+  const at = (minsAgo: number) => new Date(now - minsAgo * 60_000).toISOString();
+  const running = (done: number, updatedMinsAgo = 0) => ({
+    phase: "searching",
+    searchesDone: done,
+    searchesTotal: 160,
+    startedAt: at(4),
+    updatedAt: at(updatedMinsAgo),
+    finishedAt: null,
+    result: null,
+    error: null,
+  });
+
+  it("uses the server's figure for a stalled run", () => {
+    expect(PROGRESS_STALE_MS).toBe(SERVER_PROGRESS_STALE_MS);
+  });
+
+  it("counts searches while running and shows a percentage on the icon", () => {
+    const p = running(72);
+    expect(progressActive(p, now)).toBe(true);
+    expect(progressText(p, now)).toBe("Refreshing Sobeys prices: 72 of 160 searches (44%), started 4 minutes ago.");
+    expect(badgeFor(p, now)).toEqual({ text: "44%", color: "#00897b" });
+    // Never 100% before the prices are written.
+    expect(progressPercent(running(160))).toBe(98);
+    expect(progressPercent({ ...running(160), phase: "matching" })).toBe(99);
+  });
+
+  it("says when it's starting", () => {
+    const p = { ...running(0), phase: "queued", searchesTotal: 0 };
+    expect(progressText(p, now)).toMatch(/starting/);
+    expect(badgeFor(p, now)?.text).toBe("…");
+  });
+
+  it("reports the result when done, with a ✓ for half an hour", () => {
+    const done = {
+      ...running(160),
+      phase: "done",
+      finishedAt: at(2),
+      result: { checked: 187, changed: 42, unmatched: 130 },
+    };
+    expect(progressActive(done, now)).toBe(false);
+    expect(progressText(done, now)).toBe(
+      "Sobeys prices refreshed 2 minutes ago: 187 prices checked, 42 changed, 130 products not matched.",
+    );
+    expect(badgeFor(done, now)?.text).toBe("✓");
+    expect(badgeFor({ ...done, finishedAt: at(31) }, now)).toBeNull();
+    expect(progressText({ ...done, finishedAt: at(25 * 60) }, now)).toBeNull();
+  });
+
+  it("shows a failure with its reason and a red !", () => {
+    const failed = { ...running(1), phase: "failed", finishedAt: at(1), error: "Not scoped to St. John's" };
+    expect(progressText(failed, now)).toMatch(/failed just now: Not scoped to St\. John's/);
+    expect(badgeFor(failed, now)).toEqual({ text: "!", color: "#b00020" });
+  });
+
+  it("calls a skip a skip, without a red badge", () => {
+    const skipped = { ...running(0), phase: "failed", finishedAt: at(1), error: "Skipped: Sobeys prices were refreshed at X." };
+    expect(progressText(skipped, now)).toMatch(/^Sobeys price refresh skipped just now\. Sobeys prices were refreshed/);
+    expect(badgeFor(skipped, now)).toBeNull();
+  });
+
+  it("stops claiming progress when the run goes quiet", () => {
+    const quiet = running(72, 16);
+    expect(progressActive(quiet, now)).toBe(false);
+    expect(progressText(quiet, now)).toMatch(/hasn't reported for 15 minutes/);
+    expect(badgeFor(quiet, now)?.text).toBe("?");
+    expect(badgeFor(running(72, 25 * 60), now)).toBeNull();
+  });
+
+  it("polls only through the worker's timer and alarm, never on a page", () => {
+    const bg = ext("background.js");
+    expect(bg).toContain('alarms.create(PROGRESS_ALARM, { periodInMinutes: 0.5 })');
+    expect(ext("content.js")).not.toMatch(/alarms|scraper-credentials/);
   });
 });

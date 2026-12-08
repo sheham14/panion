@@ -11,6 +11,12 @@ import { setMockSession } from "../setup";
 import { GET, POST } from "@/../src/app/api/scraper-credentials/route";
 import { inngest } from "@/lib/inngest/client";
 import {
+  getProgress,
+  progressDone,
+  progressSearched,
+  progressStarted,
+} from "@/lib/pricing/scrape-progress";
+import {
   SOBEYS_MIN_GAP_HOURS,
   SOBEYS_SCRAPE_EVENT,
   recentSobeysRun,
@@ -81,6 +87,7 @@ beforeEach(async () => {
     create: { id: SOBEYS_STORE, chain: "Sobeys", name: "Credentials Test Sobeys" },
   });
   await prisma.scrapeRun.deleteMany({ where: { storeId: SOBEYS_STORE } });
+  await prisma.scrapeProgress.deleteMany();
   await prisma.scraperCredential.deleteMany();
   await prisma.rateLimit.deleteMany({ where: { key: { startsWith: "scraper-credential:" } } });
 });
@@ -259,5 +266,53 @@ describe("refresh and run", () => {
     const body = await save();
     expect(body.scrape).toBe("failed");
     expect(await prisma.scraperCredential.count()).toBe(1);
+  });
+});
+
+describe("progress", () => {
+  async function save() {
+    await signIn("moderator");
+    voilaReturns(() => voilaAnswer(["Central Dairies"]));
+    return (await post({ source: "voila", value: GOOD })).json();
+  }
+
+  it("marks the refresh queued when it starts, and GET reports it", async () => {
+    await save();
+    const body = await (await GET()).json();
+    expect(body.progress.sobeys).toMatchObject({ phase: "queued", searchesDone: 0 });
+  });
+
+  it("doesn't queue a second refresh while one is running", async () => {
+    await progressStarted("sobeys", 160);
+    await progressSearched("sobeys", 40);
+    const body = await save();
+    expect(body.scrape).toBe("running");
+    expect(sendSpy).not.toHaveBeenCalled();
+    // The running one's progress is left alone.
+    expect(await getProgress("sobeys")).toMatchObject({ phase: "searching", searchesDone: 40 });
+  });
+
+  it("starts a new one when the last reported nothing for a long time", async () => {
+    await progressStarted("sobeys", 160);
+    await prisma.$executeRaw`UPDATE scrape_progress SET updated_at = now() - interval '20 minutes'`;
+    expect((await save()).scrape).toBe("started");
+  });
+
+  it("marks it failed when the refresh can't be started", async () => {
+    sendSpy.mockRejectedValue(new Error("no event key"));
+    await save();
+    expect(await getProgress("sobeys")).toMatchObject({ phase: "failed" });
+  });
+
+  it("writes absolute counts, so a replayed step doesn't count twice", async () => {
+    await progressStarted("sobeys", 160);
+    await progressSearched("sobeys", 4);
+    await progressSearched("sobeys", 4);
+    expect((await getProgress("sobeys"))?.searchesDone).toBe(4);
+    await progressDone("sobeys", { checked: 187, changed: 42, unmatched: 130 });
+    expect(await getProgress("sobeys")).toMatchObject({
+      phase: "done",
+      result: { checked: 187, changed: 42, unmatched: 130 },
+    });
   });
 });
