@@ -341,6 +341,51 @@ export function hasConflictingAttribute(
 }
 
 /**
+ * Walmart product titles end in marketing claims, comma-separated after the
+ * name: "Wonder White Sliced Bread, No Artificial Flavours or Colours, Baked
+ * in Canada, 570 g". Found in December 2026, in two ways at once:
+ *
+ *  - The "or" in "Flavours or Colours" tripped `isMultiProductListing`, so
+ *    every such title was thrown out as a flyer's "X or Y" listing before
+ *    any other rule ran. All four Wonder loaves and three D'Italiano loaves
+ *    in a bread capture missed products already in the catalogue, and
+ *    "add new products" would have made duplicates of them.
+ *  - The claims' words are shared filler. Letting the "or" through alone
+ *    would have let "Wonder White Texas Toast" pass every gate against
+ *    "White Sliced Bread, No Artificial Flavours or Colours": "no artificial
+ *    flavours colours" covered most of what the product name says.
+ *
+ * So these clauses are dropped from both the item and the catalogue name
+ * before matching. Only clauses after the first comma, and only the patterns
+ * seen in real titles: a claim that names the product ("No Sugar Added",
+ * "Dairy Free", "100% Whole Grains") stays.
+ */
+const CLAIM_CLAUSES: RegExp[] = [
+  // "No Artificial Flavours or Colours", "No Artificial Preservatives".
+  /^no (artificial|preservatives)\b/,
+  // The rest of a no-list split by its own comma: "No Artificial
+  // Preservatives, Flavours or Colours".
+  /^(artificial )?(preservatives|flavou?rs|colou?rs)( (or|and) (artificial )?(preservatives|flavou?rs|colou?rs))*$/,
+  // "Baked in Canada".
+  /^(baked|made|prepared) in canada$/,
+  // "Source of 11 Essential Nutrients".
+  /^source of \d+ essential nutrients$/,
+  // "for Dipping or Spreading".
+  /^for \w+ or \w+$/,
+];
+
+/** A name with its marketing claim clauses removed (see CLAIM_CLAUSES). */
+export function stripClaims(name: string): string {
+  const parts = name.split(",");
+  if (parts.length < 2) return name;
+  const kept = parts.slice(1).filter((seg) => {
+    const s = seg.trim().toLowerCase().replace(/\s+/g, " ");
+    return !CLAIM_CLAUSES.some((re) => re.test(s));
+  });
+  return [parts[0], ...kept].join(",");
+}
+
+/**
  * Flyer entries that advertise several products at once, e.g.
  * "WONDER OR D'ITALIANO BREAD OR BUNS" or "Dempster's Bread or Texas Toast".
  * The price applies to whichever the shopper picks, so it can't be attributed
@@ -389,6 +434,10 @@ export function matchProduct(
    */
   opts: { itemBrand?: string | null } = {},
 ): MatchResult | null {
+  // Marketing claims first: their "or" is not an "X or Y" listing, and their
+  // words are not the product's (see CLAIM_CLAUSES).
+  itemName = stripClaims(itemName);
+
   // "X or Y" advertises multiple products under one price — unattributable.
   if (isMultiProductListing(itemName)) return null;
 
@@ -410,7 +459,8 @@ export function matchProduct(
 
     if (!sizesCompatible(itemSize, productSize)) continue;
 
-    const productTokens = tokenize(product.name);
+    const productName = stripClaims(product.name);
+    const productTokens = tokenize(productName);
 
     // Hard gate: the product's own identifying words must be present. Without
     // this, brand + one generic noun ("Natrel … milk") is enough to match the
@@ -444,7 +494,7 @@ export function matchProduct(
     if (
       !product.brand &&
       itemBrandNorm &&
-      !` ${normalizeName(product.name)} `.includes(` ${itemBrandNorm} `)
+      !` ${normalizeName(productName)} `.includes(` ${itemBrandNorm} `)
     ) {
       continue;
     }

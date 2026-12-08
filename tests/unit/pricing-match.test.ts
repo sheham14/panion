@@ -5,6 +5,7 @@ import {
   sizesCompatible,
   isMultiProductListing,
   hasConflictingAttribute,
+  stripClaims,
   normalizeBarcode,
   matchByBarcode,
   matchProductByBarcodeOrName,
@@ -478,5 +479,96 @@ describe("matchProduct — another brand onto a brandless product (Great Value a
         [capturedGreatValue],
       ),
     ).toBeNull();
+  });
+});
+
+describe("matchProduct — Walmart claim clauses (bread capture, 2026-12-06)", () => {
+  // Real catalogue rows (production, brand in the brand field) and real
+  // Walmart titles from capture cmxc85psn000a08jka5zkfv3n. Every one of these
+  // titles was thrown out as an "X or Y" flyer listing because of the "or" in
+  // "No Artificial Flavours or Colours".
+  const wonder = (id: string, name: string, g: number): CanonicalProduct => ({
+    id,
+    name,
+    brand: "Wonder",
+    unitSize: null,
+    unitQuantity: g,
+    unitMeasure: "g",
+  });
+  const WONDER = [
+    wonder("ww", "100% Whole Wheat Bread, No Artificial Flavours or Colours, 570 g", 570),
+    wonder("white", "White Sliced Bread, No Artificial Flavours or Colours, 570 g", 570),
+    wonder("fibre", "White + Fibre Sliced Bread, No Artificial Flavours or Colours, 570 g", 570),
+    wonder("texas", "White Texas Toast Bread, No Artificial Flavours or Colours, 600 g", 600),
+  ];
+  const COUNTRY_HARVEST: CanonicalProduct = {
+    id: "ch_multigrain",
+    name: "Multigrain Sliced Bread, No Artificial Preservatives, Flavours or Colours, 600 g",
+    brand: "Country Harvest",
+    unitSize: null,
+    unitQuantity: 600,
+    unitMeasure: "g",
+  };
+
+  it("drops only the claim clauses, never the product's own name", () => {
+    expect(
+      stripClaims("Wonder White Sliced Bread, No Artificial Flavours or Colours, Baked in Canada, 570 g"),
+    ).toBe("Wonder White Sliced Bread, 570 g");
+    expect(
+      stripClaims("Country Harvest Multigrain Sliced Bread, No Artificial Preservatives, Flavours or Colours, 600 g"),
+    ).toBe("Country Harvest Multigrain Sliced Bread, 600 g");
+    expect(
+      stripClaims("Philadelphia Whipped Cream Cheese Product, 1 Tub, for Dipping or Spreading, Chipotle Flavour, 227 g"),
+    ).toBe("Philadelphia Whipped Cream Cheese Product, 1 Tub, Chipotle Flavour, 227 g");
+    expect(stripClaims("Great Value Whole Wheat Bread, Source of 9 Essential Nutrients, 570 g")).toBe(
+      "Great Value Whole Wheat Bread, 570 g",
+    );
+    // Claims that name the product stay.
+    expect(stripClaims("Peanut Butter, No Sugar Added, 1 kg")).toBe("Peanut Butter, No Sugar Added, 1 kg");
+    expect(stripClaims("Oat Beverage, Dairy Free, 1.75 L")).toBe("Oat Beverage, Dairy Free, 1.75 L");
+    expect(stripClaims("No Artificial Colours Bread")).toBe("No Artificial Colours Bread"); // first clause is the name
+  });
+
+  it("matches each Wonder loaf to its own row", () => {
+    const cases: [string, string][] = [
+      ["Wonder 100% Whole Wheat Bread, No Artificial Flavours or Colours, Baked in Canada, 570 g", "ww"],
+      ["Wonder White Sliced Bread, No Artificial Flavours or Colours, Baked in Canada, 570 g", "white"],
+      ["Wonder White + Fibre Sliced Bread, No Artificial Flavours or Colours, Baked in Canada, 570 g", "fibre"],
+      ["Wonder White Texas Toast Bread, Baked in Canada,  No Artificial Flavours or Colours, 600 g", "texas"],
+    ];
+    for (const [item, id] of cases) {
+      expect(matchProduct(item, WONDER, { itemBrand: "Wonder" })?.productId, item).toBe(id);
+    }
+  });
+
+  it("matches a no-list split across two clauses", () => {
+    expect(
+      matchProduct(
+        "Country Harvest Multigrain Sliced Bread, No Artificial Preservatives, Flavours or Colours, 600 g",
+        [COUNTRY_HARVEST],
+        { itemBrand: "Country Harvest" },
+      )?.productId,
+    ).toBe("ch_multigrain");
+  });
+
+  it("doesn't let the shared claim words make two loaves look alike", () => {
+    // Without its own row, Texas Toast must not land on White Sliced: the
+    // claims' words used to be most of what the two names had in common.
+    const withoutTexas = WONDER.filter((p) => p.id !== "texas" && p.id !== "fibre");
+    expect(
+      matchProduct("Wonder White Texas Toast Bread, Baked in Canada, No Artificial Flavours or Colours, 570 g", withoutTexas, {
+        itemBrand: "Wonder",
+      }),
+    ).toBeNull();
+  });
+
+  it("still rejects real 'X or Y' listings", () => {
+    const products: CanonicalProduct[] = [
+      { id: "w", name: "Wonder White Bread", brand: "Wonder", unitSize: null, unitQuantity: null, unitMeasure: null },
+      { id: "nn", name: "White Bread", brand: "No Name", unitSize: null, unitQuantity: null, unitMeasure: null },
+    ];
+    expect(matchProduct("WONDER OR D'ITALIANO BREAD OR BUNS", products)).toBeNull();
+    expect(matchProduct("No Name White Bread or Buns", products)).toBeNull();
+    expect(matchProduct("Wonder White Bread, Bread or Buns, 570 g", products)).toBeNull();
   });
 });
