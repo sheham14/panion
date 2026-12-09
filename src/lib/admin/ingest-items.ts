@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import {
+  matchProduct,
   matchProductByBarcodeOrName,
   parseSize,
   type CanonicalProduct,
@@ -195,17 +196,22 @@ export async function resolveAndIngest(opts: {
       productsBySku.set(k, set);
     }
   }
-  const skuMatch = (sku: string | null | undefined): string | null => {
+  const skuMatch = (
+    sku: string | null | undefined,
+  ): { productId: string; neighbour: boolean } | null => {
     const k = canonicalStoreSku(sku);
     if (!k) return null;
     const exact = productsBySku.get(k);
-    if (exact) return exact.size === 1 ? [...exact][0] : null;
+    if (exact) return exact.size === 1 ? { productId: [...exact][0], neighbour: false } : null;
     // Walmart's adjacent id pair (walmart-id.ts): the neighbour counts only
-    // when exactly one is known and it names exactly one product.
+    // when exactly one is known and it names exactly one product, and (below)
+    // only when the name agrees.
     const near = walmartIdNeighbours(k)
       .map((n) => productsBySku.get(n))
       .filter((s): s is Set<string> => Boolean(s));
-    return near.length === 1 && near[0].size === 1 ? [...near[0]][0] : null;
+    return near.length === 1 && near[0].size === 1
+      ? { productId: [...near[0]][0], neighbour: true }
+      : null;
   };
 
   const catalogue: CanonicalProduct[] = (
@@ -236,10 +242,28 @@ export async function resolveAndIngest(opts: {
   // append two history rows for a single sighting.
   const seenProductIds = new Set<string>();
 
+  const catalogueById = new Map(catalogue.map((p) => [p.id, p]));
   const bySkuIndex = new Map<number, string>();
   for (const [index, item] of items.entries()) {
-    const productId = skuMatch(item.storeSku);
-    if (productId && !seenProductIds.has(productId)) {
+    const sku = skuMatch(item.storeSku);
+    if (!sku) continue;
+    /*
+     * A neighbour id is only a hint. On 2026-12-06 the page's id was the
+     * stored id +1 for 49 products, all the same product; on 2026-12-09
+     * "Dempster's 100% Whole Wheat Bread, 675 g" (…7447) sat one above the
+     * 570 g loaf (…7446), a different size, and was offered as a safe
+     * refresh that would have re-keyed the 570 g row to the 675 g listing.
+     * So the name, size guard included, has to agree before a neighbour
+     * counts; otherwise the row goes through name matching and review.
+     */
+    if (sku.neighbour) {
+      const p = catalogueById.get(sku.productId);
+      const agrees =
+        p && matchProduct(item.name ?? "", [p], { itemBrand: item.create?.brand ?? null });
+      if (!agrees) continue;
+    }
+    const productId = sku.productId;
+    if (!seenProductIds.has(productId)) {
       bySkuIndex.set(index, productId);
       seenProductIds.add(productId);
     }
@@ -410,7 +434,12 @@ export async function resolveAndIngest(opts: {
       .filter(([, v]) => v.verdict === "different")
       .map(([index]) => index),
     // Only meaningful on the real run; `skip` is empty during a dry run.
-    ...resolved.filter((r) => skip.has(r.index)).map((r) => r.index),
+    // A row already applied from this capture is unticked only so it isn't
+    // written twice: it is that product, live, and must never be re-created
+    // as a new one (found reviewing the cream cheese capture, 2026-12-09).
+    ...resolved
+      .filter((r) => skip.has(r.index) && !previewByIndex.get(r.index)?.alreadyApplied)
+      .map((r) => r.index),
   ]);
 
   const creatable = opts.createUnmatched && !opts.onlySafeRefreshes

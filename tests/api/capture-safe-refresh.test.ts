@@ -114,7 +114,7 @@ describe("resolveAndIngest by retailer id", () => {
   });
 
   it("matches the page's id one above the stored id, and re-keys it on write", async () => {
-    const items = [{ name: "Unrelated words", price: 2.98, storeSku: "6000198179602" }];
+    const items = [{ name: "Zyx Classico Thick Sliced Bread, 675 g", price: 2.98, storeSku: "6000198179602" }];
     const r = await run(items);
     expect(r.preview[0]).toMatchObject({ productId: BREAD, via: "store_sku", safeRefresh: true });
 
@@ -132,6 +132,22 @@ describe("resolveAndIngest by retailer id", () => {
 
     const between = await run([{ name: "Unrelated words", price: 3.0, storeSku: "6000300000002" }]);
     expect(between.preview.find((p) => p.via === "store_sku")).toBeUndefined();
+  });
+
+  it("a neighbour id counts only when the name agrees, size included", async () => {
+    // 2026-12-09: Dempster's 100% Whole Wheat 675 g (…7447) sat one above the
+    // 570 g loaf (…7446). Different size, so not that product.
+    const otherSize = await run([
+      { name: "Zyx Classico Thick Sliced Bread, 570 g", price: 4.1, storeSku: "6000198179602" },
+    ]);
+    expect(otherSize.preview.find((p) => p.via === "store_sku")).toBeUndefined();
+
+    const otherName = await run([{ name: "Unrelated words", price: 4.1, storeSku: "6000198179602" }]);
+    expect(otherName.preview.find((p) => p.via === "store_sku")).toBeUndefined();
+
+    // An exact id needs no name: the retailer says it is that listing.
+    const exact = await run([{ name: "Unrelated words", price: 4.1, storeSku: "6000198179601" }]);
+    expect(exact.preview[0]).toMatchObject({ productId: BREAD, via: "store_sku" });
   });
 
   it("onlySafeRefreshes writes the safe rows and nothing else", async () => {
@@ -168,5 +184,30 @@ describe("resolveAndIngest by retailer id", () => {
       where: { storeProduct: { storeId: STORE, productId: MILK } },
     });
     expect(history).toBe(1);
+  });
+
+  it("an already-applied row is never created as a new product", async () => {
+    // The review page keeps applied rows unticked so they aren't written
+    // twice; with "add new products" ticked they used to come back as
+    // duplicates of the live product (cream cheese capture, 2026-12-09).
+    const appliedSince = new Date(Date.now() - 1000);
+    const items = [
+      {
+        name: "Zyx Dairies Partly Skimmed 2% Milk 2 L",
+        price: 5.08,
+        storeSku: "6000189665862",
+        create: { displayName: "Zyx Dairies Partly Skimmed 2% Milk", brand: null, size: "2 L", imageUrl: null },
+      },
+    ];
+    await run(items, { dryRun: false, onlySafeRefreshes: true, appliedSince });
+    const before = await prisma.product.count();
+    const full = await run(items, {
+      dryRun: false,
+      appliedSince,
+      createUnmatched: true,
+      skipIndexes: [0],
+    });
+    expect(full.created).toBe(0);
+    expect(await prisma.product.count()).toBe(before);
   });
 });

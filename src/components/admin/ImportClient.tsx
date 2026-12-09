@@ -146,7 +146,10 @@ export default function ImportClient({
   const [keyCopied, setKeyCopied] = useState(false);
   // On by default: a capture that can only price what the catalogue already
   // holds is capped at one chain's assortment.
-  const [addNew, setAddNew] = useState(true);
+  // Off until the reviewer asks: adding products is the one step here that
+  // can't be undone by the next capture, and a duplicate splits a product's
+  // prices across two rows.
+  const [addNew, setAddNew] = useState(false);
 
   // Only the hash is stored server-side, so an armed href can only be built
   // here, in the moment a token is minted.
@@ -293,16 +296,19 @@ export default function ImportClient({
         // That now includes anything the verifier called different or unsure,
         // which is where a plausible-looking wrong match shows up.
         // Rows already applied from this capture are never written again.
-        setSkipped(
-          (body.preview as PreviewRow[])
-            .filter(
-              (r) =>
-                r.alreadyApplied ||
-                r.suspicious ||
-                (r.verdict && r.verdict !== "same"),
-            )
-            .map((r) => r.index),
-        );
+        const auto = (body.preview as PreviewRow[])
+          .filter(
+            (r) =>
+              r.alreadyApplied ||
+              r.suspicious ||
+              (r.verdict && r.verdict !== "same"),
+          )
+          .map((r) => r.index);
+        // Re-previewing the same capture (after "Apply safe refreshes", or
+        // Review pressed again) keeps the rows the reviewer unticked. Losing
+        // them re-ticked rows a person had already rejected.
+        const sameCapture = Boolean(useBatch) && useBatch === activeBatch;
+        setSkipped((prev) => [...new Set([...(sameCapture ? prev : []), ...auto])]);
       } else {
         setImported(body);
         setSafeApplied(null);
@@ -344,11 +350,14 @@ export default function ImportClient({
    * preview already listed. Counted here so the button tells the truth before
    * it is pressed.
    */
-  const willCreate = preview
+  // Nothing is created unless the box is ticked, and a row already applied
+  // is the live product, never a new one.
+  const willCreate = preview && addNew
     ? preview.creations.length +
       preview.preview.filter(
         (r) =>
           skipped.includes(r.index) &&
+          !r.alreadyApplied &&
           !preview.creations.some((c) => c.index === r.index),
       ).length
     : 0;
