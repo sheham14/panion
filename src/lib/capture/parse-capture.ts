@@ -11,7 +11,7 @@
  * in their own browser, which is the whole point — see DATA-SOURCING.md.
  */
 
-import { parseSize } from "@/lib/pricing/match";
+import { normalizeName, parseSize } from "@/lib/pricing/match";
 import { walmartIdFromLink } from "@/lib/capture/walmart-id";
 
 export type CaptureSource = "walmart" | "voila" | "generic";
@@ -309,4 +309,19 @@ export function parseCapture(input: unknown): ParseResult {
  */
 export function matchNameFor(item: CapturedItem): string {
   return [item.brand, item.name, item.size].filter(Boolean).join(" ");
+}
+
+/**
+ * The name a product created from a capture is stored under: brand, then
+ * title, unless the title already starts with the brand. Walmart's data path
+ * carries a brand field *and* a title that begins with it, so joining them
+ * blindly stored "Dempster’s Dempster’s® 100% Whole Wheat Bread" (2026-12-09).
+ */
+export function displayNameFor(brand: string | null | undefined, name: string): string {
+  const title = name.trim();
+  if (!brand?.trim()) return title;
+  const b = normalizeName(brand);
+  const t = normalizeName(title);
+  if (b && (t === b || t.startsWith(`${b} `))) return title;
+  return `${brand.trim()} ${title}`.trim();
 }

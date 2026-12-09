@@ -8,6 +8,7 @@ import { resolveAndIngest } from "@/lib/admin/ingest-items";
 import { parseCapture, matchNameFor } from "@/lib/capture/parse-capture";
 import { sourceAllowsChain, requiredChainFor } from "@/lib/capture/source-store";
 import { STORE_BRANDS, splitLeadingBrand } from "@/lib/pricing/brands";
+import { displayNameFor } from "@/lib/capture/parse-capture";
 
 /**
  * Import a browser capture: parse → resolve → preview or write.
@@ -20,6 +21,33 @@ import { STORE_BRANDS, splitLeadingBrand } from "@/lib/pricing/brands";
  * browser — the distinction that makes this path legitimate where an automated
  * fetcher is not (DATA-SOURCING.md §1.1).
  */
+
+/** Blank means none: a cleared brand or size box sends "". */
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .transform((s) => s || null)
+    .nullable()
+    .optional();
+
+const CreationEditSchema = z.object({
+  index: z.number().int().min(0),
+  skip: z.boolean().optional(),
+  name: z.string().trim().min(2).max(200).optional(),
+  brand: optionalText(80),
+  size: optionalText(40),
+  /** A slug, as every existing group is: `whole-wheat-bread`. */
+  group: z
+    .string()
+    .trim()
+    .max(80)
+    .regex(/^([a-z0-9]+(-[a-z0-9]+)*)?$/, "Groups are lowercase words joined by hyphens")
+    .transform((s) => s || null)
+    .nullable()
+    .optional(),
+});
 
 const BodySchema = z
   .object({
@@ -37,6 +65,8 @@ const BodySchema = z
      * move ("Apply safe refreshes"). The batch stays queued for the rest.
      */
     onlySafeRefreshes: z.boolean().optional().default(false),
+    /** The reviewer's decisions on proposed new products. */
+    creationEdits: z.array(CreationEditSchema).max(2000).optional(),
   })
   .refine((b) => Boolean(b.capture) !== Boolean(b.batchId), {
     message: "Provide exactly one of capture or batchId",
@@ -156,7 +186,7 @@ export async function POST(req: NextRequest) {
       // Kept apart from the match string: a catalogue entry wants the brand,
       // size and image as fields, not folded into one line.
       create: {
-        displayName: [i.brand, i.name].filter(Boolean).join(" ").trim() || i.name,
+        displayName: displayNameFor(i.brand, i.name),
         brand: i.brand,
         size: i.size,
         imageUrl: i.imageUrl,
@@ -175,6 +205,7 @@ export async function POST(req: NextRequest) {
     createUnmatched: data.createUnmatched ?? false,
     onlySafeRefreshes: data.onlySafeRefreshes ?? false,
     appliedSince,
+    creationEdits: data.creationEdits,
   });
 
   // A real import drains the batch; a dry run leaves it queued so the reviewer

@@ -61,6 +61,26 @@ type CreationRow = {
   imageUrl: string | null;
 };
 
+/**
+ * A proposed new product as the reviewer has it now. Every creation shown is
+ * sent back on import, edited or not, so the server writes what was read
+ * instead of asking the model to group it a second time.
+ */
+type Draft = { skip: boolean; name: string; brand: string; size: string; group: string };
+
+const GROUP_RE = /^([a-z0-9]+(-[a-z0-9]+)*)?$/;
+
+function draftFor(c: CreationRow): Draft {
+  return { skip: false, name: c.name, brand: c.brand ?? "", size: c.size ?? "", group: c.group ?? "" };
+}
+
+function draftProblem(d: Draft): string | null {
+  if (d.skip) return null;
+  if (d.name.trim().length < 2) return "Name is empty";
+  if (!GROUP_RE.test(d.group.trim())) return "Group: lowercase words joined by hyphens";
+  return null;
+}
+
 type Unresolved = {
   index: number;
   name: string | null;
@@ -77,6 +97,8 @@ type PreviewResponse = {
   preview: PreviewRow[];
   unresolved: Unresolved[];
   creations: CreationRow[];
+  /** Groups the catalogue already uses, offered while editing. */
+  groups?: string[];
   created?: number;
   accepted?: number;
   updated?: number;
@@ -180,6 +202,7 @@ export default function ImportClient({
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [imported, setImported] = useState<PreviewResponse | null>(null);
   const [skipped, setSkipped] = useState<number[]>([]);
+  const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   /** Result of the last "Apply safe refreshes", shown above the preview. */
   const [safeApplied, setSafeApplied] = useState<{ updated: number; accepted: number } | null>(null);
 
@@ -274,6 +297,21 @@ export default function ImportClient({
           skipIndexes: dryRun ? [] : skipped,
           createUnmatched: addNew,
           onlySafeRefreshes,
+          ...(!dryRun && addNew && preview
+            ? {
+                creationEdits: preview.creations.map((c) => {
+                  const d = drafts[c.index] ?? draftFor(c);
+                  return {
+                    index: c.index,
+                    skip: d.skip,
+                    name: d.name.trim(),
+                    brand: d.brand,
+                    size: d.size,
+                    group: d.group.trim(),
+                  };
+                }),
+              }
+            : {}),
         }),
       });
       const body = await res.json();
@@ -309,6 +347,16 @@ export default function ImportClient({
         // them re-ticked rows a person had already rejected.
         const sameCapture = Boolean(useBatch) && useBatch === activeBatch;
         setSkipped((prev) => [...new Set([...(sameCapture ? prev : []), ...auto])]);
+        // Same rule for edits to proposed products: kept across a re-preview
+        // of the same capture, fresh for a different one.
+        setDrafts((prev) =>
+          Object.fromEntries(
+            (body.creations as CreationRow[]).map((c) => [
+              c.index,
+              (sameCapture ? prev[c.index] : undefined) ?? draftFor(c),
+            ]),
+          ),
+        );
       } else {
         setImported(body);
         setSafeApplied(null);
@@ -353,7 +401,7 @@ export default function ImportClient({
   // Nothing is created unless the box is ticked, and a row already applied
   // is the live product, never a new one.
   const willCreate = preview && addNew
-    ? preview.creations.length +
+    ? preview.creations.filter((c) => !drafts[c.index]?.skip).length +
       preview.preview.filter(
         (r) =>
           skipped.includes(r.index) &&
@@ -361,6 +409,13 @@ export default function ImportClient({
           !preview.creations.some((c) => c.index === r.index),
       ).length
     : 0;
+
+  const draftProblems = preview
+    ? preview.creations.filter((c) => drafts[c.index] && draftProblem(drafts[c.index])).length
+    : 0;
+  const knownGroups = useMemo(() => new Set(preview?.groups ?? []), [preview]);
+  const editDraft = (index: number, patch: Partial<Draft>) =>
+    setDrafts((d) => ({ ...d, [index]: { ...d[index], ...patch } }));
 
   // Rows that found nothing are routine; rows that collided with an already
   // claimed product are a warning about the match that won.
@@ -861,25 +916,92 @@ export default function ImportClient({
               <summary className="text-[12px] text-[#0a7a62] dark:text-[#00E5C3] cursor-pointer">
                 {preview.creations.length} new product
                 {preview.creations.length === 1 ? "" : "s"} to add to the
-                catalogue
+                catalogue · untick to leave one out, edit before importing
               </summary>
-              <div className="mt-2 flex flex-col gap-1">
-                {preview.creations.slice(0, 40).map((c) => (
-                  <p
-                    key={c.index}
-                    className="text-[11px] text-[#aaa] flex items-baseline gap-2"
-                  >
-                    <span className="text-[#111] dark:text-[#e0e0e0] truncate">
-                      {c.name}
-                    </span>
-                    <span className="flex-shrink-0">
-                      ${c.price.toFixed(2)}
-                    </span>
-                    <span className="flex-shrink-0 text-[#0a7a62] dark:text-[#00E5C3]">
-                      {c.group ?? "ungrouped"}
-                    </span>
-                  </p>
+              <datalist id="import-groups">
+                {(preview.groups ?? []).map((g) => (
+                  <option key={g} value={g} />
                 ))}
+              </datalist>
+              <div className="mt-2 flex flex-col gap-1.5 max-h-[520px] overflow-y-auto">
+                {preview.creations.map((c) => {
+                  const d = drafts[c.index] ?? draftFor(c);
+                  const problem = draftProblem(d);
+                  const group = d.group.trim();
+                  const field =
+                    "min-w-0 px-2 py-1 rounded-[8px] border border-[#ebebeb] dark:border-[#2e3538] bg-transparent text-[11px] text-[#111] dark:text-[#e0e0e0] disabled:opacity-60";
+                  return (
+                    <div
+                      key={c.index}
+                      className={[
+                        "px-3 py-2 rounded-[10px] border",
+                        problem
+                          ? "border-[#fbbf24] bg-[#fffbeb] dark:bg-[#2e2717] dark:border-[#5a4a1e]"
+                          : "border-[#ebebeb] dark:border-[#2e3538]",
+                        d.skip ? "opacity-50" : "",
+                      ].join(" ")}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={!d.skip}
+                          onChange={() => editDraft(c.index, { skip: !d.skip })}
+                          aria-label={`Add ${d.name}`}
+                        />
+                        <input
+                          value={d.name}
+                          disabled={d.skip}
+                          onChange={(e) => editDraft(c.index, { name: e.target.value })}
+                          aria-label="Product name"
+                          className={`${field} flex-1 text-[12px]`}
+                        />
+                        <span className="flex-shrink-0 text-[12px] font-semibold text-[#111] dark:text-[#e0e0e0]">
+                          ${c.price.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-1.5 mt-1.5 pl-6">
+                        <input
+                          value={d.brand}
+                          disabled={d.skip}
+                          placeholder="Brand"
+                          onChange={(e) => editDraft(c.index, { brand: e.target.value })}
+                          aria-label="Brand"
+                          className={field}
+                        />
+                        <input
+                          value={d.size}
+                          disabled={d.skip}
+                          placeholder="Size, e.g. 675 g"
+                          onChange={(e) => editDraft(c.index, { size: e.target.value })}
+                          aria-label="Size"
+                          className={field}
+                        />
+                        <input
+                          value={d.group}
+                          disabled={d.skip}
+                          placeholder="group, e.g. white-bread"
+                          list="import-groups"
+                          onChange={(e) => editDraft(c.index, { group: e.target.value })}
+                          aria-label="Group"
+                          className={`${field} text-[#0a7a62] dark:text-[#00E5C3]`}
+                        />
+                      </div>
+                      {!d.skip && (problem || (group && !knownGroups.has(group)) || !group) && (
+                        <p
+                          className={[
+                            "mt-1 pl-6 text-[10px]",
+                            problem ? "text-[#b45309]" : "text-[#888]",
+                          ].join(" ")}
+                        >
+                          {problem ??
+                            (group
+                              ? "New group: nothing to compare against yet"
+                              : "Ungrouped: won't appear as an alternative to anything")}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </details>
           )}
@@ -898,13 +1020,18 @@ export default function ImportClient({
 
           <button
             onClick={() => send(false)}
-            disabled={busy || (willWrite === 0 && willCreate === 0)}
+            disabled={busy || draftProblems > 0 || (willWrite === 0 && willCreate === 0)}
             className="inline-flex items-center gap-2 mt-3 px-4 py-2 rounded-[10px] bg-[#00E5C3] text-[#004d40] text-[13px] font-semibold disabled:opacity-40"
           >
             {busy && <Loader2 size={14} className="animate-spin" />}
             Import {willWrite} price{willWrite === 1 ? "" : "s"}
             {willCreate > 0 ? ` + ${willCreate} new product${willCreate === 1 ? "" : "s"}` : ""}
           </button>
+          {draftProblems > 0 && (
+            <p className="mt-1.5 text-[11px] text-[#b45309]">
+              Fix the {draftProblems} highlighted new product{draftProblems === 1 ? "" : "s"} first.
+            </p>
+          )}
         </section>
       )}
     </div>

@@ -9,6 +9,7 @@ import { ingestObservations } from "@/lib/pricing/ingest";
 import type { PriceObservation } from "@/lib/pricing/types";
 import { verifyMatches, type Verdict } from "@/lib/capture/verify-matches";
 import { classifyGroups } from "@/lib/pricing/classify-groups";
+import { enforceDietGroup } from "@/lib/pricing/diet-groups";
 import { canonicalStoreSku, walmartIdNeighbours } from "@/lib/capture/walmart-id";
 
 /**
@@ -83,6 +84,26 @@ export type CreationRow = {
   imageUrl: string | null;
 };
 
+/**
+ * The reviewer's decision on one proposed new product, keyed by item index.
+ *
+ * The review page sends one for every creation it showed, edited or not, so
+ * what is written is what was read. Before this, the real import asked the
+ * model to group everything again: the dry run said `fresh-banana` and
+ * production got `bananas`, and a Portofino artisan loaf went to
+ * `garlic-bread` on a run no one saw (2026-12-09).
+ *
+ * A field left out keeps the capture's value; `group` left out is classified.
+ */
+export type CreationEdit = {
+  index: number;
+  skip?: boolean;
+  name?: string;
+  brand?: string | null;
+  size?: string | null;
+  group?: string | null;
+};
+
 export type UnresolvedRow = {
   index: number;
   barcode: string | null;
@@ -107,6 +128,8 @@ export type IngestItemsResult = {
   unresolved: UnresolvedRow[];
   /** Proposed on a dry run; written on a real one. */
   creations: CreationRow[];
+  /** Groups the catalogue already uses, offered when editing a creation. */
+  groups: string[];
   created: number;
   accepted: number;
   updated: number;
@@ -172,9 +195,12 @@ export async function resolveAndIngest(opts: {
    * twice in price history.
    */
   appliedSince?: Date | null;
+  /** The reviewer's per-product decisions on creations; see CreationEdit. */
+  creationEdits?: CreationEdit[];
 }): Promise<IngestItemsResult> {
   const { storeId, items, submittedBy, observedAt, now, dryRun } = opts;
   const skip = new Set(opts.skipIndexes ?? []);
+  const editByIndex = new Map((opts.creationEdits ?? []).map((e) => [e.index, e]));
 
   // ── Identity by the retailer's own id ───────────────────────────────────
   //
@@ -444,9 +470,21 @@ export async function resolveAndIngest(opts: {
 
   const creatable = opts.createUnmatched && !opts.onlySafeRefreshes
     ? [...notThisProduct]
-        .filter((index) => items[index]?.create)
+        .filter((index) => items[index]?.create && !editByIndex.get(index)?.skip)
         .sort((a, b) => a - b)
-        .map((index) => ({ index, spec: items[index].create! }))
+        .map((index) => {
+          const e = editByIndex.get(index);
+          const spec = items[index].create!;
+          return {
+            index,
+            spec: {
+              ...spec,
+              displayName: e?.name ?? spec.displayName,
+              brand: e?.brand !== undefined ? e.brand : spec.brand,
+              size: e?.size !== undefined ? e.size : spec.size,
+            },
+          };
+        })
     : [];
 
   // Offer the groups the catalogue already uses, so an incoming Walmart egg
@@ -465,9 +503,13 @@ export async function resolveAndIngest(opts: {
         .filter((s): s is string => Boolean(s))
     : [];
 
-  const groupById = creatable.length
+  // Only creations the reviewer has not already grouped go to the model. A
+  // reviewed group is still held to the free-from rule: a gluten-free loaf
+  // typed into `white-bread` lands in `gluten-free-bread` all the same.
+  const toClassify = creatable.filter((c) => editByIndex.get(c.index)?.group === undefined);
+  const groupById = toClassify.length
     ? await classifyGroups(
-        creatable.map((c) => ({
+        toClassify.map((c) => ({
           id: String(c.index),
           name: c.spec.displayName,
           brand: c.spec.brand,
@@ -476,6 +518,10 @@ export async function resolveAndIngest(opts: {
         { knownGroups },
       )
     : new Map<string, string>();
+  for (const c of creatable) {
+    const g = editByIndex.get(c.index)?.group;
+    if (g) groupById.set(String(c.index), enforceDietGroup(`${c.spec.brand ?? ""} ${c.spec.displayName}`, g));
+  }
 
   // Inherit the category from products already in the group, so siblings agree
   // without a second model call. A brand-new group simply has none yet.
@@ -519,6 +565,7 @@ export async function resolveAndIngest(opts: {
       preview,
       unresolved,
       creations,
+      groups: knownGroups,
       created: 0,
       accepted: 0,
       updated: 0,
@@ -594,6 +641,7 @@ export async function resolveAndIngest(opts: {
     preview,
     unresolved,
     creations,
+    groups: knownGroups,
     created,
     accepted: result.accepted,
     updated: result.updated,
