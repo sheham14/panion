@@ -2,6 +2,7 @@ import { NonRetriableError } from "inngest";
 import { inngest } from "@/lib/inngest/client";
 import { notifyOwner } from "@/lib/notify-owner";
 import { ALL_CATALOGUE_TERMS } from "@/lib/pricing/catalogue-terms";
+import { targetedTerms } from "@/lib/pricing/targeted-refresh";
 import { fetchFlyerItems } from "@/lib/pricing/adapters/flipp";
 import { fetchPcExpressProducts } from "@/lib/pricing/adapters/pcexpress";
 import { fetchVoilaProducts, looksRegionScoped } from "@/lib/pricing/adapters/voila";
@@ -136,7 +137,11 @@ export const scrapeDominion = inngest.createFunction(
 
     // The full catalogue list, as Sobeys uses: the catalogue was built from
     // it, and the 44-term default left ~186 Dominion rows unrefreshed.
-    const terms = ALL_CATALOGUE_TERMS;
+    // Plus the products the broad terms keep missing, searched by name
+    // (pricing/targeted-refresh.ts). Chosen inside a step so a replay can't
+    // change the list.
+    const targeted = await step.run("targeted-terms", () => targetedTerms("dominion"));
+    const terms = [...new Set([...ALL_CATALOGUE_TERMS, ...targeted])];
     const parts = [];
     for (const [i, batch] of batches(terms, TERMS_PER_STEP).entries()) {
       parts.push(
@@ -218,7 +223,11 @@ export const scrapeSobeys = inngest.createFunction(
       return c.value;
     };
 
-    const terms = ALL_CATALOGUE_TERMS.filter((t) => t !== "milk");
+    // Plus the products the broad terms keep missing, searched by name
+    // (pricing/targeted-refresh.ts). Chosen inside a step so a replay can't
+    // change the list.
+    const targeted = await step.run("targeted-terms", () => targetedTerms("sobeys"));
+    const terms = [...new Set([...ALL_CATALOGUE_TERMS, ...targeted])].filter((t) => t !== "milk");
     const totalSearches = terms.length + 1;
 
     // One dairy search first. An expired session answers 200 for another
