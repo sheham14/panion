@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { parseQuantity, type UnitBasis } from "@/lib/unit-price";
 import { label } from "@/lib/recipes/recipe-shopping";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * List items bought as a group: "large eggs", not one carton of one brand.
@@ -262,7 +263,7 @@ export async function loadGroupMembers(slugs: string[]): Promise<Map<string, Gro
       unitMeasure: true,
       subcategory: true,
       storeProducts: {
-        where: { isActive: true, currentPrice: { not: null } },
+        where: currentPriceWhere(),
         select: {
           id: true,
           currentPrice: true,

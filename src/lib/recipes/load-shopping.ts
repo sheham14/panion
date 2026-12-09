@@ -5,6 +5,7 @@ import {
   type RecipeShopping,
   type ShoppingProduct,
 } from "@/lib/recipes/recipe-shopping";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * The database side of `planRecipeShopping`: the shopper's pantry and stores,
@@ -19,7 +20,10 @@ import {
 
 /** Store rows with a live price, shaped for pricing. */
 const pricedRows = {
-  where: { isActive: true, currentPrice: { not: null } },
+  // A getter, so the 30-day cutoff is taken per query, not at module load.
+  get where() {
+    return currentPriceWhere();
+  },
   select: {
     currentPrice: true,
     isSale: true,

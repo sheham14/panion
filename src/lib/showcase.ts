@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * Real catalogue products for the screens with no user data behind them: the
@@ -41,8 +42,7 @@ async function queryCandidates(slugs: readonly string[]) {
     include: {
       storeProducts: {
         where: {
-          isActive: true,
-          currentPrice: { not: null },
+          ...currentPriceWhere(),
           store: { chain: { in: [...SHOWCASE_CHAINS] } },
         },
         include: { store: { select: { id: true, chain: true, name: true } } },

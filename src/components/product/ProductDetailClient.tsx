@@ -21,6 +21,8 @@ type StorePrice = {
   isSale: boolean;
   scrapedAt: string | null;
   daysAgo: number | null;
+  /** Older than PRICE_FRESH_DAYS: shown with its date, never ranked. */
+  stale: boolean;
   color: string;
   bg: string;
   letter: string;
@@ -66,7 +68,18 @@ function freshnessFromDays(days: number | null) {
 // ── Store price card ───────────────────────────
 
 function StorePriceCard({ sp, isBest }: { sp: StorePrice; isBest: boolean }) {
-  const freshness = freshnessFromDays(sp.daysAgo);
+  const freshness =
+    sp.stale && sp.scrapedAt
+      ? {
+          // A fixed zone, so server and client render the same date.
+          label: `Last seen ${new Date(sp.scrapedAt).toLocaleDateString("en-CA", {
+            month: "short",
+            day: "numeric",
+            timeZone: "UTC",
+          })}`,
+          color: "bg-[#9ca3af]",
+        }
+      : freshnessFromDays(sp.daysAgo);
   const unavailable = sp.price === null;
 
   return (
@@ -75,7 +88,9 @@ function StorePriceCard({ sp, isBest }: { sp: StorePrice; isBest: boolean }) {
         "flex items-center gap-3 px-3.5 py-2.5 border rounded-xl transition-all",
         unavailable
           ? "opacity-40 border-[#ebebeb] dark:border-[#2e3538] bg-white dark:bg-[#1e2528]"
-          : isBest
+          : sp.stale
+            ? "opacity-60 border-[#ebebeb] dark:border-[#2e3538] bg-white dark:bg-[#1e2528]"
+            : isBest
             ? "border-[#00E5C3] bg-[#fafffe] dark:bg-[#1a2e2a]"
             : "border-[#ebebeb] dark:border-[#2e3538] bg-white dark:bg-[#1e2528]",
       ].join(" ")}
@@ -110,7 +125,11 @@ function StorePriceCard({ sp, isBest }: { sp: StorePrice; isBest: boolean }) {
             <p
               className={[
                 "text-[15px] font-medium",
-                isBest ? "text-[#00b89e]" : "text-[#111] dark:text-[#e0e0e0]",
+                isBest
+                  ? "text-[#00b89e]"
+                  : sp.stale
+                    ? "text-[#999]"
+                    : "text-[#111] dark:text-[#e0e0e0]",
               ].join(" ")}
             >
               ${sp.price!.toFixed(2)}
@@ -273,7 +292,8 @@ export default function ProductDetailClient({
               isBest={
                 sp.chain === product.bestStore &&
                 sp.price !== null &&
-                product.storePrices.filter((p) => p.price !== null).length > 1
+                !sp.stale &&
+                product.storePrices.filter((p) => p.price !== null && !p.stale).length > 1
               }
             />
           ))}

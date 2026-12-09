@@ -46,13 +46,14 @@ async function priceProduct(
   for (const [chain, price] of Object.entries(prices)) {
     await prisma.storeProduct.upsert({
       where: { id: `${id}_${chain}` },
-      update: { currentPrice: price, isActive: true },
+      update: { currentPrice: price, isActive: true, lastScrapedAt: new Date() },
       create: {
         id: `${id}_${chain}`,
         productId: product.id,
         storeId: `test_store_${chain}`,
         currentPrice: price,
         isActive: true,
+        lastScrapedAt: new Date(),
       },
     });
   }
@@ -155,13 +156,14 @@ describe("getWatchlistSummary — ranking", () => {
     const bread = await priceProduct("t_bread3", "Bread", { walmart: 3.0 });
     await prisma.storeProduct.upsert({
       where: { id: "t_bread3_dominion" },
-      update: { currentPrice: 1.0, isActive: true },
+      update: { currentPrice: 1.0, isActive: true, lastScrapedAt: new Date() },
       create: {
         id: "t_bread3_dominion",
         productId: bread.id,
         storeId: "test_store_dominion",
         currentPrice: 1.0,
         isActive: true,
+        lastScrapedAt: new Date(),
       },
     });
     await prisma.watchlist.create({
@@ -191,22 +193,46 @@ describe("getWatchlistSummary — freshness", () => {
 
   // A row with no scrape date was stamped `new Date()`, so home said
   // "Updated today" for a price nobody knew the age of (audit 2026-10-12).
-  it("reports an unknown scrape date as unknown, not as today", async () => {
+  // Since 2026-12-09 such a price doesn't count at all: nothing says it is
+  // still true (pricing/freshness.ts).
+  it("does not count a price with no scrape date", async () => {
     const user = await createTestUser();
     await preferStore(user.id, "walmart");
     const milk = await priceProduct("t_milk_fresh", "Milk", { walmart: 4.5 });
+    await prisma.storeProduct.update({
+      where: { id: "t_milk_fresh_walmart" },
+      data: { lastScrapedAt: null },
+    });
     await prisma.watchlist.create({ data: { userId: user.id, productId: milk.id } });
 
     const summary = await getWatchlistSummary(user.id);
-    expect(summary.items[0].prices.walmart?.price).toBe(4.5);
-    expect(summary.items[0].prices.walmart?.scrapedAt).toBeNull();
+    expect(summary.items[0].prices.walmart ?? null).toBeNull();
+    expect(summary.bestStore).toBeNull();
+  });
+
+  // 391 of ~1,130 prices were months old on 2026-12-09 and still won
+  // "cheapest". An August price must lose to nothing, not to a fresh one.
+  it("does not let a price older than 30 days win the cheapest store", async () => {
+    const user = await createTestUser();
+    await preferStore(user.id, "walmart");
+    await preferStore(user.id, "dominion");
+    const milk = await priceProduct("t_milk_old", "Milk", { walmart: 4.5, dominion: 3.0 });
+    await prisma.storeProduct.update({
+      where: { id: "t_milk_old_dominion" },
+      data: { lastScrapedAt: new Date(Date.now() - 40 * 86_400_000) },
+    });
+    await prisma.watchlist.create({ data: { userId: user.id, productId: milk.id } });
+
+    const summary = await getWatchlistSummary(user.id);
+    expect(summary.bestStore).toBe("walmart");
+    expect(summary.items[0].prices.dominion ?? null).toBeNull();
   });
 
   it("passes a real scrape date through", async () => {
     const user = await createTestUser();
     await preferStore(user.id, "walmart");
     const milk = await priceProduct("t_milk_dated", "Milk", { walmart: 4.5 });
-    const seen = new Date("2026-08-26T12:00:00Z");
+    const seen = new Date(Date.now() - 2 * 86_400_000);
     await prisma.storeProduct.update({
       where: { id: "t_milk_dated_walmart" },
       data: { lastScrapedAt: seen },

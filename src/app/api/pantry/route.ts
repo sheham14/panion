@@ -11,6 +11,7 @@ import {
   MAX_NAME_LENGTH,
   MAX_TAG_LENGTH,
 } from "@/lib/validate";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * Shared by POST here and PATCH on `[id]`.
@@ -59,7 +60,7 @@ export async function GET() {
       product: {
         include: {
           storeProducts: {
-            where: { isActive: true },
+            where: currentPriceWhere(),
             include: {
               store: { select: { id: true, chain: true, name: true } },
             },

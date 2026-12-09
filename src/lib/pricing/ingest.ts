@@ -207,7 +207,13 @@ export async function ingestObservations(
       prisma.storeProduct.update({
         where: { id: sp.id },
         data: {
-          lastScrapedAt: obs.observedAt,
+          // Only ever forward: this date now decides whether the price
+          // counts at all (pricing/freshness.ts), so a back-filled older
+          // observation must not make a current price look old.
+          lastScrapedAt:
+            sp.lastScrapedAt && sp.lastScrapedAt > obs.observedAt
+              ? sp.lastScrapedAt
+              : obs.observedAt,
           extractionFailed: false,
           ...(obs.storeSku ? { storeSku: obs.storeSku } : {}),
           ...(obs.storeProductName

@@ -7,6 +7,7 @@ import { badRequest, notFound } from "@/lib/api-error";
 import Anthropic from "@anthropic-ai/sdk";
 import { MODELS } from "@/lib/ai/models";
 import { getGuestPantryForClove } from "@/lib/guest-data";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 const GUEST_LIMIT = 5;
 const GUEST_IP_DAILY_LIMIT = 15; // hard ceiling per IP, survives cookie clears
@@ -261,7 +262,7 @@ export async function POST(
 
     const storeIdArray = Array.isArray(guestBody.storeIds) ? (guestBody.storeIds as string[]) : [];
     const storeProducts = await prisma.storeProduct.findMany({
-      where: { isActive: true, currentPrice: { not: null }, ...(storeIdArray.length ? { storeId: { in: storeIdArray } } : {}) },
+      where: { ...currentPriceWhere(), ...(storeIdArray.length ? { storeId: { in: storeIdArray } } : {}) },
       include: { product: { select: { name: true, brand: true, unitSize: true } }, store: { select: { chain: true } } },
       orderBy: { currentPrice: "asc" },
       take: 80,
@@ -416,8 +417,7 @@ export async function POST(
       : Promise.resolve([]),
     prisma.storeProduct.findMany({
       where: {
-        isActive: true,
-        currentPrice: { not: null },
+        ...currentPriceWhere(),
         ...(storeIdArray.length > 0 ? { storeId: { in: storeIdArray } } : {}),
       },
       include: {

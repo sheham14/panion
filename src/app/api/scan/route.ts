@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest) {
     where: { barcode },
     include: {
       storeProducts: {
-        where: { isActive: true },
+        where: currentPriceWhere(),
         include: {
           store: { select: { id: true, chain: true, name: true } },
         },

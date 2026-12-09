@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedUser } from "@/lib/auth-utils";
 import ProfileSettingsClient from "@/components/profile/ProfileSettingsClient";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 export default async function ProfileSettingsPage() {
   const { user, error } = await getAuthenticatedUser();
@@ -34,7 +35,7 @@ export default async function ProfileSettingsPage() {
           name: true,
           city: true,
           _count: {
-            select: { storeProducts: { where: { isActive: true, currentPrice: { not: null } } } },
+            select: { storeProducts: { where: currentPriceWhere() } },
           },
         },
         orderBy: { chain: "asc" },

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getStoreMeta } from "@/lib/store-meta";
 import type { ProductCategory } from "../../../../../prisma/generated/enums";
 import ProductDetailClient from "@/components/product/ProductDetailClient";
+import { currentPriceWhere, isFreshPrice } from "@/lib/pricing/freshness";
 
 // ── Data fetching ──────────────────────────────
 
@@ -41,18 +42,22 @@ async function getProduct(id: string, userId: string | null) {
         storeName: sp.store.name,
         price: sp.currentPrice !== null ? Number(sp.currentPrice) : null,
         isSale: sp.currentPrice !== null && sp.isSale,
+        // Shown with its date, never ranked: see pricing/freshness.ts.
+        stale: sp.currentPrice !== null && !isFreshPrice(scrapedAt),
         scrapedAt: scrapedAt?.toISOString() ?? null,
         daysAgo: days,
         ...getStoreMeta(sp.store.chain),
       };
     })
+    // Current prices first, then old ones, then stores with no price.
     .sort((a, b) => {
       if (a.price === null) return 1;
       if (b.price === null) return -1;
+      if (a.stale !== b.stale) return a.stale ? 1 : -1;
       return a.price - b.price;
     });
 
-  const bestPrice = storePrices.find((s) => s.price !== null) ?? null;
+  const bestPrice = storePrices.find((s) => s.price !== null && !s.stale) ?? null;
 
   // Unit price calculation
   let unitPrice: string | null = null;
@@ -113,10 +118,10 @@ async function getSimilarProducts(
   const noun = subcategory?.split("-").filter((w) => /^[a-z]{3,}$/.test(w)).pop() ?? null;
 
   const priced = {
-    where: { isActive: true, currentPrice: { not: null } },
+    where: currentPriceWhere(),
     select: { currentPrice: true, store: { select: { chain: true } } },
   } as const;
-  const base = { isActive: true, id: { not: excludeId }, storeProducts: { some: { isActive: true, currentPrice: { not: null } } } };
+  const base = { isActive: true, id: { not: excludeId }, storeProducts: { some: currentPriceWhere() } };
 
   const related = noun
     ? await prisma.product.findMany({

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import BrowseClient from "./BrowseClient";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 export default async function BrowsePage() {
   const [products, stores] = await Promise.all([
@@ -12,7 +13,7 @@ export default async function BrowsePage() {
         category: true,
         unitSize: true,
         storeProducts: {
-          where: { isActive: true, currentPrice: { not: null } },
+          where: currentPriceWhere(),
           select: {
             currentPrice: true,
             isSale: true,

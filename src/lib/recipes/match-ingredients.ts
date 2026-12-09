@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { complete as defaultComplete, type Complete } from "@/lib/ai/complete";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * Match recipe ingredients to **equivalence groups** — what a shopper would put
@@ -118,7 +119,7 @@ export async function ensureIngredientGroups(
       where: {
         isActive: true,
         subcategory: { not: null },
-        storeProducts: { some: { isActive: true, currentPrice: { not: null } } },
+        storeProducts: { some: currentPriceWhere() },
       },
       select: { subcategory: true },
       distinct: ["subcategory"],

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "@/lib/api-error";
 import { getUnitPrice, rankByUnitPrice } from "@/lib/unit-price";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * Cheaper alternatives to a product — the cross-**brand** comparison.
@@ -42,7 +43,7 @@ export async function GET(
       unitMeasure: true,
       imageUrl: true,
       storeProducts: {
-        where: { isActive: true, currentPrice: { not: null } },
+        where: currentPriceWhere(),
         select: {
           currentPrice: true,
           isSale: true,

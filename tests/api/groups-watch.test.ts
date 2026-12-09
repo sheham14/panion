@@ -65,13 +65,14 @@ async function seedGroup() {
     });
     await prisma.storeProduct.upsert({
       where: { id: `t_grp_sp_${i}` },
-      update: { currentPrice: price, isActive: true },
+      update: { currentPrice: price, isActive: true, lastScrapedAt: new Date() },
       create: {
         id: `t_grp_sp_${i}`,
         productId: product.id,
         storeId: store.id,
         currentPrice: price,
         isActive: true,
+        lastScrapedAt: new Date(),
       },
     });
     made.push(product.id);

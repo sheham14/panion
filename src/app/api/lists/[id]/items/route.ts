@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getAuthenticatedUser } from "@/lib/auth-utils";
 import type { ListItemGetPayload } from "../../../../../../prisma/generated/models/ListItem";
 import { groupExists, groupLabel, withGroups } from "@/lib/list-groups";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /** An equivalence group slug, as `Product.subcategory` stores it. */
 const groupSlugSchema = z.string().trim().min(1).max(120);
@@ -41,7 +42,10 @@ const itemInclude = {
   product: {
     include: {
       storeProducts: {
-        where: { isActive: true },
+        // A getter, so the 30-day cutoff is taken per query, not at module load.
+        get where() {
+          return currentPriceWhere();
+        },
         include: {
           store: { select: { id: true, chain: true, name: true } },
         },

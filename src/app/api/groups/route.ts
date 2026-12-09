@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "../../../../auth";
 import { getUnitPrice, rankByUnitPrice } from "@/lib/unit-price";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * Search **equivalence groups** — "what is the cheapest bread", not "where is
@@ -89,7 +90,7 @@ export async function GET(request: NextRequest) {
       imageUrl: true,
       subcategory: true,
       storeProducts: {
-        where: { isActive: true, currentPrice: { not: null } },
+        where: currentPriceWhere(),
         select: {
           currentPrice: true,
           isSale: true,

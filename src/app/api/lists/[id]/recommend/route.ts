@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedUser } from "@/lib/auth-utils";
 import { computeListPricing } from "@/lib/list-pricing";
 import { withGroups } from "@/lib/list-groups";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 /**
  * Which of the shopper's stores to buy this list at — the same answer the
@@ -37,7 +38,7 @@ export async function GET(
                 unitMeasure: true,
                 unitQuantity: true,
                 storeProducts: {
-                  where: { isActive: true },
+                  where: currentPriceWhere(),
                   select: {
                     currentPrice: true,
                     store: { select: { chain: true } },

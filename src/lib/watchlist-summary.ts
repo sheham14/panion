@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { getStoreMeta } from "@/lib/store-meta";
 import { computeListPricing, type PricingItem } from "@/lib/list-pricing";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 
 /** A watched product, as `summarizeWatchlist` reads it. */
@@ -47,7 +48,7 @@ export async function getWatchlistSummary(userId: string) {
             // correlated subquery into priceHistory. This runs on every home
             // render, so the join mattered (audit M1).
             storeProducts: {
-              where: { isActive: true },
+              where: currentPriceWhere(),
               select: {
                 storeId: true,
                 currentPrice: true,

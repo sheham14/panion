@@ -8,6 +8,7 @@ import { badRequest, tooManyRequests } from "@/lib/api-error";
 import Anthropic from "@anthropic-ai/sdk";
 import { MODELS, SERVER_FALLBACK, replyText } from "@/lib/ai/models";
 import { getGuestPantryForClove } from "@/lib/guest-data";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 const DAILY_LIMIT = 10;
 const GUEST_LIMIT = 5;
@@ -124,7 +125,7 @@ export async function POST(request: NextRequest) {
 
   // Fetch current prices for context — cap at 100 to control input tokens
   const storeProducts = await prisma.storeProduct.findMany({
-    where: { isActive: true, currentPrice: { not: null } },
+    where: currentPriceWhere(),
     include: {
       product: { select: { name: true, brand: true, unitSize: true } },
       store: { select: { chain: true, name: true } },

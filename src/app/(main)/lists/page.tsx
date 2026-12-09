@@ -6,6 +6,7 @@ import ListsClient from "@/components/lists/ListsClient";
 import { getGuestList } from "@/lib/guest-data";
 import { withGroups } from "@/lib/list-groups";
 import type { ComponentProps } from "react";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 async function getLists(userId: string) {
   return prisma.list.findMany({
@@ -28,7 +29,7 @@ async function getListDetail(listId: string, userId: string) {
           product: {
             include: {
               storeProducts: {
-                where: { isActive: true },
+                where: currentPriceWhere(),
                 include: {
                   store: { select: { id: true, chain: true, name: true } },
                 },

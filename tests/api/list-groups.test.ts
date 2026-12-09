@@ -63,10 +63,10 @@ async function seedGroup() {
   });
   await prisma.storeProduct.createMany({
     data: [
-      { storeId: a.id, productId: "test_grp_dozen_a", currentPrice: 5 },
-      { storeId: b.id, productId: "test_grp_dozen_b", currentPrice: 4 },
+      { storeId: a.id, productId: "test_grp_dozen_a", currentPrice: 5, lastScrapedAt: new Date() },
+      { storeId: b.id, productId: "test_grp_dozen_b", currentPrice: 4, lastScrapedAt: new Date() },
       // Two 6-packs at Grpmart cost 4.40: cheaper than its own dozen.
-      { storeId: a.id, productId: "test_grp_six", currentPrice: 2.2 },
+      { storeId: a.id, productId: "test_grp_six", currentPrice: 2.2, lastScrapedAt: new Date() },
     ],
   });
 }

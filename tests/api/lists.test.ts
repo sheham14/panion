@@ -244,11 +244,11 @@ describe("Store recommendation (GET recommend)", () => {
     });
     await prisma.storeProduct.createMany({
       data: [
-        { storeId: cheap.id, productId: product.id, currentPrice: 3 },
-        { storeId: pricey.id, productId: product.id, currentPrice: 4 },
+        { storeId: cheap.id, productId: product.id, currentPrice: 3, lastScrapedAt: new Date() },
+        { storeId: pricey.id, productId: product.id, currentPrice: 4, lastScrapedAt: new Date() },
         // Only the pricier store carries butter. Ranked on coverage first, as
         // the old route did, it would "win" for stocking more of the list.
-        { storeId: pricey.id, productId: other.id, currentPrice: 6 },
+        { storeId: pricey.id, productId: other.id, currentPrice: 6, lastScrapedAt: new Date() },
       ],
     });
     await prisma.userPreferredStore.createMany({

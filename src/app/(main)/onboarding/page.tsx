@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { loadShowcase } from "@/lib/showcase";
 import { productImageSrc } from "@/lib/product-image";
 import OnboardingClient, { type WatchSuggestion } from "./OnboardingClient";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 // Read the stores and their price counts per request. Nothing here touches
 // cookies or headers, so Next prerendered the page at build time and every
@@ -29,7 +30,7 @@ export default async function OnboardingPage() {
         chain: true,
         name: true,
         _count: {
-          select: { storeProducts: { where: { isActive: true, currentPrice: { not: null } } } },
+          select: { storeProducts: { where: currentPriceWhere() } },
         },
       },
     }),

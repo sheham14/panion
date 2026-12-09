@@ -37,7 +37,7 @@ async function seedPricedGroupMember() {
   });
   await prisma.storeProduct.deleteMany({ where: { productId: PRODUCT_ID } });
   await prisma.storeProduct.create({
-    data: { storeId: STORE_ID, productId: PRODUCT_ID, currentPrice: 5.49 },
+    data: { storeId: STORE_ID, productId: PRODUCT_ID, currentPrice: 5.49, lastScrapedAt: new Date() },
   });
 }
 

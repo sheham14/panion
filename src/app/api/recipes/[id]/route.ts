@@ -5,6 +5,7 @@ import { getAuthenticatedUser } from "@/lib/auth-utils";
 import { validateBody } from "@/lib/validate";
 import { notFound, forbidden } from "@/lib/api-error";
 import { recipeFields, toIngredientCreate } from "../route";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 const UpdateRecipeSchema = z.object(recipeFields);
 
@@ -25,7 +26,7 @@ export async function GET(
           product: {
             include: {
               storeProducts: {
-                where: { isActive: true },
+                where: currentPriceWhere(),
                 include: {
                   store: { select: { id: true, chain: true, name: true } },
                 },

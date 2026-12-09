@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedUser } from "@/lib/auth-utils";
 import { validateBody, idSchema, priceSchema } from "@/lib/validate";
 import { notFound } from "@/lib/api-error";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 export async function GET() {
   const { user, error } = await getAuthenticatedUser();
@@ -15,7 +16,7 @@ export async function GET() {
       product: {
         include: {
           storeProducts: {
-            where: { isActive: true },
+            where: currentPriceWhere(),
             include: {
               store: { select: { id: true, chain: true, name: true } },
             },

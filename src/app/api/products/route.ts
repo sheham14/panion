@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "../../../../auth";
 import { parsePagination } from "@/lib/query-params";
 import { ProductCategory } from "../../../../prisma/generated/enums";
+import { currentPriceWhere } from "@/lib/pricing/freshness";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest) {
         // read paths don't need a per-row correlated subquery into
         // priceHistory (audit M1). The chart endpoint still reads the series.
         storeProducts: {
-          where: { isActive: true, currentPrice: { not: null } },
+          where: currentPriceWhere(),
           select: {
             storeId: true,
             currentPrice: true,
